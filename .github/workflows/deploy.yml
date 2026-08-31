@@ -32,7 +32,7 @@ jobs:
         uses: astral-sh/ruff-action@v3
         with:
           src: "apps/api"
-          args: "--select F,E9,E722"
+          args: "check --select F,E9,E722"
 
       - name: Test API
         working-directory: apps/api
