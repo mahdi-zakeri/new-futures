@@ -1,9 +1,9 @@
-FROM docker.arvancloud.ir/node:20-alpine AS deps
+FROM node:20-alpine AS deps
 WORKDIR /web
 COPY apps/web/package.json /web/package.json
 RUN npm install
 
-FROM docker.arvancloud.ir/node:20-alpine AS build
+FROM node:20-alpine AS build
 WORKDIR /web
 COPY --from=deps /web/node_modules ./node_modules
 COPY apps/web /web
@@ -12,7 +12,7 @@ ARG API_INTERNAL_URL=http://api:8000
 ENV API_INTERNAL_URL=$API_INTERNAL_URL
 RUN npm run build
 
-FROM docker.arvancloud.ir/node:20-alpine
+FROM node:20-alpine
 WORKDIR /web
 ENV NODE_ENV=production
 COPY --from=build /web ./

@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: docker.arvancloud.ir/postgres:16-alpine
+    image: postgres:16-alpine
     environment:
       POSTGRES_USER: ourbit
       POSTGRES_PASSWORD: ourbit
@@ -12,13 +12,13 @@ services:
       - "15432:5432"
 
   redis:
-    image: docker.arvancloud.ir/redis:7-alpine
+    image: redis:7-alpine
     command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
       - "6379:6379"
 
   clickhouse:
-    image: docker.arvancloud.ir/clickhouse/clickhouse-server:24.8
+    image: clickhouse/clickhouse-server:24.8
     profiles: ["clickhouse"]
     volumes:
       - chdata:/var/lib/clickhouse
@@ -60,7 +60,7 @@ services:
 
   # Expose loopback HTTP proxy (Hiddify/Nekobox :20171) to compose via host.docker.internal:18071
   proxy-lan:
-    image: docker.arvancloud.ir/python:3.12-slim
+    image: python:3.12-slim
     network_mode: host
     volumes:
       - ./infra/proxy_lan_forward.py:/fwd.py:ro
@@ -102,7 +102,7 @@ services:
       - "3000:3000"
 
   prometheus:
-    image: docker.arvancloud.ir/prom/prometheus:v2.54.1
+    image: prom/prometheus:v2.54.1
     volumes:
       - ./infra/prometheus.yml:/etc/prometheus/prometheus.yml
     ports:
