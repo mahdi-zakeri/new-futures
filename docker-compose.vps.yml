@@ -1,0 +1,49 @@
+# Low-resource overlay for ~2 GB RAM / 2 vCPU VPS.
+# Starts only api + web (no Postgres, Redis, ClickHouse, worker, proxy-lan).
+#
+#   cp .env.vps.example .env
+#   ./scripts/deploy-vps.sh
+#
+# Or manually:
+#   docker compose -f docker-compose.yml -f docker-compose.vps.yml up -d --build api web
+
+services:
+  api:
+    depends_on: []
+    mem_limit: 900m
+    cpus: 1.5
+    environment:
+      MEMORY_STORE: "true"
+      RUN_INGEST_IN_API: "true"
+      CLICKHOUSE_ENABLED: "false"
+      AI_ENABLED: "false"
+      NEWS_ENABLED: "false"
+      NEWS_RSS_URLS: ""
+      TICKER_POLL_SECONDS: ${TICKER_POLL_SECONDS:-5}
+      KLINE_ENRICH_SECONDS: ${KLINE_ENRICH_SECONDS:-120}
+      KLINE_TOP_N: ${KLINE_TOP_N:-20}
+      DEPTH_TOP_N: ${DEPTH_TOP_N:-8}
+      SIGNAL_EVAL_TOP_N: ${SIGNAL_EVAL_TOP_N:-15}
+      INGEST_KLINE_INTERVALS: ${INGEST_KLINE_INTERVALS:-Min5,Min15,Min60,Day1}
+      INGEST_KLINE_CONCURRENCY: ${INGEST_KLINE_CONCURRENCY:-2}
+      INGEST_MICRO_CONCURRENCY: ${INGEST_MICRO_CONCURRENCY:-2}
+      INGEST_MICRO_SECONDS: ${INGEST_MICRO_SECONDS:-20}
+      ACTIVITY_HISTORY_BARS: ${ACTIVITY_HISTORY_BARS:-80}
+
+  web:
+    mem_limit: 384m
+    cpus: 0.5
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+
+  # Not started unless explicitly requested (e.g. full stack dev).
+  postgres:
+    profiles: ["full"]
+  redis:
+    profiles: ["full"]
+  clickhouse:
+    profiles: ["full"]
+  worker:
+    profiles: ["full"]
+  proxy-lan:
+    profiles: ["full"]

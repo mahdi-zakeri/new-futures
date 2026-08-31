@@ -1,0 +1,11 @@
+{
+    "schema_version": 1,
+    "commit": "HEAD",
+    "indexed_at": "2026-08-29T16:28:33Z",
+    "project": "home-mahdi-w-futures",
+    "nodes": 4254,
+    "edges": 10417,
+    "original_size": 11075584,
+    "compressed_size": 2380052,
+    "compression_level": 3
+}

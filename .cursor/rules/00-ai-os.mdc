@@ -1,0 +1,35 @@
+---
+description: AI-OS kernel — retrieval order, conversation hygiene, no duplicated context
+alwaysApply: true
+---
+
+# AI-OS kernel
+
+The repository is memory. Conversation is disposable. Do not paste architecture dumps into chat.
+
+## Retrieval order (stop at the first sufficient hit)
+
+1. `search_graph` / `get_architecture` / `trace_path` / `get_code_snippet` — project `home-mahdi-w-futures`
+2. Task-relevant file from `AGENTS.md` Working Memory table (one file, not the folder)
+3. `get_code_snippet(qualified_name=...)` or `Read` with `offset`/`limit`
+4. Implement with `StrReplace`. Do not rewrite files.
+
+Never: grep the repo as the first discovery step. Never: read `docs/architecture/ai-operating-system.md` unless the task is the OS itself.
+
+## Session
+
+- One task per chat. New chat when domain changes, the task is done, or history is repeating itself.
+- End of session: `docs/prompts/session-end.md` (working-memory append only).
+- Agent role: `docs/prompts/agents/` — read **one** agent file, not the roster.
+
+## Facts live once
+
+| Fact | Canonical file |
+|------|----------------|
+| Invariants | `AGENTS.md` anti-patterns |
+| Module map | `docs/knowledge/code-map.md` |
+| Errors | `docs/knowledge/error-catalog.md` |
+| Shared prompt facts | `docs/prompts/shared-context.md` |
+| Decisions | `docs/adr/` |
+
+Do not copy those into new rules, prompts, or replies.

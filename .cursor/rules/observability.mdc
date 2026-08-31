@@ -1,0 +1,16 @@
+---
+description: Prometheus metrics and logging conventions
+globs:
+  - apps/api/app/observability/**/*.py
+  - apps/api/app/main.py
+alwaysApply: false
+---
+
+# Observability
+
+- New counters/histograms live in `app/observability/metrics.py`. Label sets must be bounded (strategy name, alert type) — never raw symbol cardinality on high-volume series unless already done that way.
+- Logger: `logging.getLogger("ourbit.<module>")`. `%s` in log calls. Never log API keys; use `mask_key`.
+- Health: `/health`, `/health/live`, `/health/ready` in `main.py`. Do not put business logic on those routes.
+- Frontend errors are not Prometheus. Backend records; UI shows `detail`.
+
+Canonical: `docs/operations/observability.md`.

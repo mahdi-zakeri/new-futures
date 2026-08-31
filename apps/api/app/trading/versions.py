@@ -1,0 +1,5 @@
+FEATURE_VERSION = "technical:v1.5"
+RISK_VERSION = "risk:v1.0"
+STRATEGY_CATALOG_VERSION = "catalog:v1.2"
+LIFECYCLE_VERSION = "lifecycle:v1.0"
+INTELLIGENCE_PROVIDER = "RuleBasedIntelligenceProvider"

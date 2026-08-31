@@ -1,0 +1,133 @@
+---
+description: Security rules for the Ourbit Intelligence project
+globs:
+  - apps/api/app/security/**/*.py
+  - apps/api/app/ourbit/**/*.py
+  - apps/api/app/main.py
+  - apps/api/app/config.py
+  - apps/api/app/online/**/*.py
+---
+
+# Security Rules
+
+## Core Security Boundary
+
+**The browser never talks to Ourbit directly.** All exchange communication goes through the FastAPI backend. This is the single most important security invariant.
+
+## Write Paths Denied
+
+`Settings.write_paths_denied` is a tuple of Ourbit REST API paths that are **hard-blocked**. The `OurbitClient._deny_write()` method checks every request against this list before sending it.
+
+Blocked paths include:
+- `/api/v1/private/order/submit` — Place orders
+- `/api/v1/private/order/cancel` — Cancel orders
+- `/api/v1/private/order/cancel_all` — Cancel all orders
+- `/api/v1/private/planorder/place` — Place plan orders
+- `/api/v1/private/planorder/cancel` — Cancel plan orders
+- `/api/v1/private/planorder/cancel_all` — Cancel all plan orders
+- `/api/v1/private/stoporder/cancel` — Cancel stop orders
+- `/api/v1/private/stoporder/cancel_all` — Cancel all stop orders
+- `/api/v1/private/stoporder/change_price` — Modify stop prices
+- `/api/v1/private/stoporder/change_plan_price` — Modify plan stop prices
+- `/api/v1/private/position/change_margin` — Change margin mode
+- `/api/v1/private/position/change_leverage` — Change leverage
+- `/api/v1/private/position/change_position_mode` — Change position mode
+
+**NEVER add write paths or remove entries from `write_paths_denied`.** The adapter is read-only by design.
+
+## Authentication
+
+### Session Cookie
+
+- Name: `ourbit_session` (constant `COOKIE` in `app/security/auth.py`)
+- Type: JWT (HS256) in `httpOnly` cookie
+- `samesite="lax"`, `secure` based on `session_cookie_secure` / `app_env`
+- TTL: `session_ttl_seconds` (default 86400s = 24h)
+
+### JWT Structure
+
+```json
+{"sub": "username", "exp": "utc_timestamp"}
+```
+
+- Secret: `SESSION_SECRET` env var (must be 32+ bytes in production).
+- Library: `python-jose` for encode/decode, `passlib[bcrypt]` for password hashing.
+
+### Auth Flow
+
+1. `POST /v1/auth/login` with `{username, password}` → validates against `DASHBOARD_USERNAME`/`DASHBOARD_PASSWORD`.
+2. Creates JWT, sets `ourbit_session` cookie.
+3. All protected endpoints use `Depends(require_user)` which reads the cookie and validates the JWT.
+4. `GET /v1/auth/me` returns the current user.
+5. `POST /v1/auth/logout` deletes the cookie.
+
+### Dashboard Auth Toggle
+
+- `DASHBOARD_AUTH_REQUIRED=false` disables auth entirely (returns `"anonymous"` for all users).
+- Used for local development only.
+
+## HTTP Security Headers
+
+Applied via middleware on every response:
+```
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: no-referrer
+Cache-Control: no-store
+```
+
+## CORS Configuration
+
+- Origins: `CORS_ORIGINS` env var (comma-separated, default `http://localhost:3000`).
+- Credentials: `allow_credentials=True`.
+- Methods: `GET`, `POST`, `PATCH`, `OPTIONS` — **no DELETE**.
+- Headers: `Authorization`, `Content-Type`.
+
+## Rate Limiting
+
+- Global: `slowapi` middleware, default `120/minute` per IP.
+- Login endpoint: `@limiter.limit("10/minute")`.
+- 429 responses return `{"detail": "rate limited"}`.
+
+## Online Data Policy Gate
+
+Every external API call (to Ourbit, RSS, OpenRouter) must pass through the online data policy:
+
+```python
+with online_scope("feature_name", data_type="ticker", symbol="BTC_USDT", refresh="interval"):
+    data = await client.ticker("BTC_USDT")
+```
+
+The gate (`app/online/gate.py`) enforces:
+- **Mode**: `offline` (no external calls), `cached` (stale OK), `selective` (allow-list), `full` (unrestricted)
+- **Feature scope**: Which features can make external calls
+- **Source whitelist**: `ourbit`, `rss`, `openrouter`
+- **Symbol whitelist/blacklist**: Per-symbol control
+- **Timeframe restrictions**: Which timeframes are allowed
+- **Budget**: Hourly/daily request and byte limits
+
+`OnlineDeniedError` is raised when the gate denies a request. Endpoints must catch it and return 503.
+
+## Secrets Management
+
+- All secrets are in environment variables, never in code.
+- API key logging: use `mask_key()` from `app.ourbit.rest` — shows `key[:4]…key[-4:]`.
+- Never log `session_secret`, `ourbit_api_secret`, `openrouter_api_key`, or `dashboard_password`.
+- `.env` file is gitignored. `.env.example` contains placeholder values.
+
+## WebSocket Auth
+
+- WebSocket connections check the `ourbit_session` cookie on connect.
+- If `DASHBOARD_AUTH_REQUIRED=true` and no valid token, close with code `4401`.
+- No further auth checking after initial connection — trust the established session.
+
+## Things to Never Do
+
+1. **NEVER remove entries from `write_paths_denied`.**
+2. **NEVER add a public endpoint that proxies trading requests to Ourbit.**
+3. **NEVER expose Ourbit API keys to the frontend.**
+4. **NEVER use `httpOnly=False` for the session cookie.**
+5. **NEVER store secrets in the database, source code, or Dockerfiles.**
+6. **NEVER disable CSRF protection on cookie-based auth without understanding the implications.**
+7. **NEVER call Ourbit private endpoints from the browser.**
+8. **NEVER add `DELETE` to CORS allowed methods.**

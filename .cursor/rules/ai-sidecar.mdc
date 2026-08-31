@@ -1,0 +1,17 @@
+---
+description: AI sidecar isolation — never on the trading path
+globs: apps/api/app/ai/**/*.py
+alwaysApply: false
+---
+
+# AI sidecar
+
+`app/ai/` is optional, budgeted, gated. It does not score, validate, or fill.
+
+- Entry: `runtime.py`. Policy: `gate.py`. Budget: `budget.py`. Cache: `cache.py`.
+- May enqueue commentary after signals exist. Must not import into `strategies.py`, `risk.py`, `signals.py`, or `evaluate_symbol`.
+- Every external LLM call goes through the existing provider + online policy. No new OpenRouter clients.
+- Fail open for trading: if AI is down, paper/lifecycle continue.
+- Tokens/cost: record usage; never log prompts that contain secrets.
+
+Canonical: `docs/adr/003-ai-sidecar-pattern.md`, `docs/architecture/online-data.md`.

@@ -1,0 +1,135 @@
+---
+description: System architecture knowledge for the Ourbit Intelligence project
+globs:
+  - apps/api/**/*.py
+  - apps/web/**/*.{ts,tsx}
+  - docker-compose*.yml
+  - infra/**
+---
+
+# System Architecture
+
+## Project Overview
+
+Ourbit Intelligence is a **trading intelligence dashboard** for the Ourbit futures exchange. It is NOT a trading execution platform. It collects market data, scores instruments, generates signals, and provides analytics — all read-only with respect to the exchange.
+
+## Monorepo Structure
+
+```
+futures/
+├── apps/
+│   ├── api/          # Python FastAPI backend (API + Worker in one Docker image)
+│   └── web/          # Next.js 14 frontend (App Router)
+├── infra/
+│   ├── postgres/init.sql
+│   ├── clickhouse/init.sql
+│   ├── prometheus.yml
+│   └── proxy_lan_forward.py
+├── docker-compose.yml
+└── docker-compose.vps.yml
+```
+
+## Two Roles, One Image
+
+The API and Worker share the **same Docker image** (`apps/api/Dockerfile`). The role is determined by the command:
+- **API**: `uvicorn app.main:app` (default). Also runs ingest in-process when `RUN_INGEST_IN_API=true`.
+- **Worker**: `python -m app.worker_main`. Runs `IngestWorker` standalone.
+
+`APP_ROLE` env var is informational; behavior is driven by the entrypoint command and `RUN_INGEST_IN_API`.
+
+## Data Flow
+
+```
+Ourbit REST API
+    │
+    ▼
+IngestWorker ──► STORE (MemoryStore, in-process) ──► API Endpoints ──► Frontend
+    │                    │
+    │                    ├──► Redis (cross-process cache)
+    │                    │    • intel:universe    — scored universe
+    │                    │    • intel:alerts      — alert queue
+    │                    │    • intel:trading     — signals, paper, activity, flow, vol-expansion, news
+    │                    │    • ticker:{symbol}   — individual tickers
+    │                    │    • Channel: "intel"   — pub/sub for real-time updates
+    │                    │
+    │                    └──► ClickHouse (historical storage)
+    │                         • ourbit.ticker_snapshots  — time-series ticker data
+    │                         • ourbit.klines            — OHLCV candles
+    │
+    └──► PostgreSQL (persistence)
+         • intel_scores, intel_alerts, audit_log
+         • signals, signal_validation_events, signal_state_transitions
+         • strategies, strategy_versions
+         • backtest_runs, paper_positions, position_events
+         • ai_tasks, ai_requests, ai_analyses, ai_news_*
+         • watchlists, session_definitions
+```
+
+## In-Process Store (MemoryStore)
+
+`app/storage/memory.py` defines `MemoryStore` — the single source of truth at runtime. The global `STORE` instance is:
+- Written by `IngestWorker` during each cycle
+- Read by all API endpoints via `Depends` or direct import
+- Hydrated from Redis by `Persistence.hydrate_store()` when worker runs externally
+
+## Backend Modules (`apps/api/app/`)
+
+| Module | Purpose |
+|--------|---------|
+| `ourbit/` | Ourbit REST + WebSocket clients. Signing, HTTP transport, rate-limit handling. |
+| `analytics/` | Universe scoring engine, alert emission |
+| `trading/` | Signal lifecycle, strategies, backtesting, paper trading, risk management, activity, flow, vol-expansion |
+| `ai/` | AI side-car runtime (LangChain + OpenRouter). Enqueued tasks, budget, caching, circuit breaker. |
+| `news/` | News engine: RSS ingestion, sentiment, reactions, normalization |
+| `workers/` | `IngestWorker` — main data collection loop |
+| `storage/` | `MemoryStore` (in-process) and `Persistence` (Redis + ClickHouse) |
+| `security/` | JWT auth, cookie management, dependency injection |
+| `observability/` | Prometheus metrics, host metrics, usage tracking |
+| `online/` | Online data policy gate — controls when/what external API calls are allowed |
+| `domain/` | Domain models and shared types |
+| `models/` | Database ORM models |
+| `api/` | Router modules: `trading.py`, `news.py`, `ai.py`, `online.py`, `replay.py`, `v1.py` |
+
+## Frontend Modules (`apps/web/app/`)
+
+Next.js 14 App Router with 30+ page routes. All pages are client-side components fetching from the FastAPI backend. Key routes:
+
+- `/dashboard` — Main overview (root `/` re-exports this)
+- `/chart` — Interactive charting
+- `/markets` — Market list
+- `/scanner` — Opportunity scanner
+- `/vol-expansion` — Volatility expansion analyzer
+- `/activity` — Market activity board
+- `/flow` — Capital flow analysis
+- `/news` — News intelligence
+- `/signals` — Signal management
+- `/ai` — AI analysis dashboard
+- `/strategies` — Strategy catalog and custom strategies
+- `/backtests` — Backtesting interface
+- `/research` — Event study and analogue research
+- `/sessions` — Trading session analytics
+- `/portfolio` — Paper trading positions
+- `/performance` — Trader performance analytics
+- `/alerts` — Alert feed
+- `/analytics` — Advanced analytics
+- `/watchlists` — Custom watchlists
+- `/positions`, `/orders`, `/funding` — Account data (read-only from Ourbit)
+- `/online` — Online data policy dashboard
+- `/login` — Session management
+- `/settings`, `/system` — Configuration and stats
+
+## Infrastructure
+
+- **PostgreSQL 16**: Primary persistence (contracts, signals, alerts, users, audit)
+- **Redis 7**: Cross-process cache + pub/sub (`maxmemory=128mb`, `allkeys-lru`)
+- **ClickHouse 24.8**: Historical time-series (optional, `CLICKHOUSE_ENABLED`)
+- **Prometheus**: Metrics scraping (optional, `obs` profile)
+- **Docker Compose**: Full stack orchestration. `proxy-lan` forwards VPN proxy for LLM access.
+
+## Key Architectural Decisions
+
+1. **No trade execution**: The system never places real orders. Paper trading simulates positions.
+2. **AI is optional**: Trading logic works without AI. AI enhances with commentary/analysis.
+3. **Worker/API separation**: Allows scaling independently. Shared image simplifies deployment.
+4. **Online data policy**: Centralized gate (`online/`) controls all external API calls — per feature, source, symbol, timeframe, and budget.
+5. **Deterministic scoring**: `strategies.py`, `risk.py`, and `evaluate_symbol` contain NO LLM calls — they are pure rule-based logic.

@@ -1,0 +1,73 @@
+# Recent Changes
+
+> Rolling window of last 10 significant changes. Oldest entries removed when full.
+
+## 1. Leverage catalog page
+- **Date**: 2026-08-30
+- **Author**: agent
+- **Files**: `apps/web/app/leverage/page.tsx`, `apps/web/lib/ui/AppHeader.tsx`, `apps/api/app/api/trading.py`, `apps/api/app/trading/vol_expansion/leverage.py`
+- **What**: Tape → Leverage directory: category + clickable symbol. `GET /api/v1/trading/leverage` lists STORE.contracts. Not a signal.
+
+## 2. Backtest realism (assumptions v2)
+- **Date**: 2026-08-30
+- **Author**: agent
+- **Files**: `apps/api/app/trading/backtest.py`, `backtest_sim.py`, `funding_ingest.py`, `contract_specs.py`, `docs/market/BACKTEST_REALISM_AUDIT.md`
+- **What**: Audit + gap close: VIP-0 maker/taker, 8h funding ingest, next-bar fill, isolated liq, `assumptionsVersion=2`. Old stored results not overwritten. Result **values** change.
+
+## 3. Vol-expansion full-ladder accel + leverage-tier relevance
+- **Date**: 2026-08-30
+- **Author**: agent
+- **Files**: `apps/api/app/trading/vol_expansion/{metrics,score,engine,leverage}.py`, `apps/api/app/workers/ingest.py`, `apps/api/app/config.py`, `apps/web/lib/ui/MomentumFlowChart.tsx`, `apps/web/app/vol-expansion/[symbol]/page.tsx`
+- **What**: Composite acceleration over the full TF ladder; Ourbit maxLeverage ingested into STORE.contracts (12h); volatility_acceleration values change (cap 15, shape additive). Admission gate untouched.
+
+## 3. UI/UX design-system contract
+- **Date**: 2026-08-26
+- **Author**: @mahdi
+- **Files**: `docs/product/design/`, `.cursor/skills/crypto-dashboard-ui/SKILL.md`, `apps/web/lib/format.ts`, `apps/web/app/globals.css`
+- **What**: Permanent product UI contract (tokens, formatters, agents). Semantic `--color-*` aliases. FEATURE UX PLAN before new UI. Does not change trading math.
+
+## 4. AI-OS v2 (repository as agent memory)
+- **Date**: 2026-08-26
+- **Author**: @mahdi
+- **Files**: `.cursor/rules/00-ai-os.mdc`, `docs/architecture/ai-operating-system.md`, `docs/prompts/agents/`, `AGENTS.md`
+- **What**: Kernel retrieval rule, agent contracts, conversation protocol, ADR 005. Graph project name set to `home-mahdi-w-futures`. Invariants stay in AGENTS.md — prompts point, they do not copy.
+
+## 5. Vol Expansion OI History Caching
+- **Date**: 2026-08-26
+- **Author**: @mahdi
+- **Files**: `apps/api/app/storage/persist.py:62-83`, `apps/api/app/storage/persist.py:73-106`
+- **What**: Added `_vol_expansion_payload()` and `_apply_vol_expansion()` to trim and restore vol-expansion data through Redis cache. Limits to `redis_cache_max_vol_expansion_symbols` (default 120).
+
+## 6. AI News Pipeline Integration
+- **Date**: 2026-08-25
+- **Author**: @mahdi
+- **Files**: `apps/api/app/ai/runtime.py:388-392`, `apps/api/app/news/engine.py`
+- **What**: Connected RSS news ingestion to AI runtime. News articles flow through classification, impact scoring, and event clustering. Stored in `STORE.ai_news_articles`, `STORE.ai_news_signals`, `STORE.ai_news_events`.
+
+## 7. Online Data Policy Gate
+- **Date**: 2026-08-23
+- **Author**: @mahdi
+- **Files**: `apps/api/app/online/gate.py`, `apps/api/app/online/policy.py`, `apps/api/app/online/scope.py`
+- **What**: Implemented full online data policy system with modes (offline/cached/selective/full), per-feature overrides, symbol whitelist/blacklist, and rate limiting. Every HTTP call to Ourbit passes through `online_scope` → `authorize()` → `note_response()`.
+
+## 8. Security Headers Middleware
+- **Date**: 2026-08-22
+- **Author**: @mahdi
+- **Files**: `apps/api/app/main.py:113-120`
+- **What**: Added HTTP middleware that sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on all responses.
+
+## 9. Write Paths Denied Hard Block
+- **Date**: 2026-08-22
+- **Author**: @mahdi
+- **Files**: `apps/api/app/config.py:113-128`, `apps/api/app/ourbit/rest.py:56-60`
+- **What**: Added `write_paths_denied` tuple in Settings with 14 blocked endpoints. `OurbitClient._deny_write()` checks every request against this list before sending to Ourbit.
+
+## 10. Paper Trading Lifecycle
+- **Date**: 2026-08-20
+- **Author**: @mahdi
+- **Files**: `apps/api/app/trading/paper.py`, `apps/api/app/trading/lifecycle_run.py`
+- **What**: Implemented paper position tracking with signal-driven entry/exit. `on_price()` updates PnL on each tick. Lifecycle states: CREATED → VALIDATING → VALID → TRIGGERED → ACTIVE → TP1_HIT → TP2_HIT → CLOSED.
+
+## Last Updated
+
+2026-08-30

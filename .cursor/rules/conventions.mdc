@@ -1,0 +1,136 @@
+---
+description: Code conventions and standards for the Ourbit Intelligence project
+globs:
+  - apps/api/**/*.py
+  - apps/web/**/*.{ts,tsx,css}
+  - "**/*"
+---
+
+# Code Conventions & Standards
+
+## Language & Runtime
+
+- **Backend**: Python 3.11+ (async/await throughout)
+- **Frontend**: TypeScript 5.6, React 18, Next.js 14 (App Router)
+
+## Serialization
+
+- **Always `orjson`** in Python. Never `import json` for serialization/deserialization.
+- Frontend receives **camelCase** keys. Backend sends camelCase in response dicts.
+- Example: `{"lastPrice": 50000, "volume24": 1e6, "signalScore": 72.5}`
+
+## Naming Conventions
+
+### Python
+
+- Modules: `snake_case.py` (e.g. `vol_expansion/`, `paper.py`, `risk.py`)
+- Classes: `PascalCase` (e.g. `MemoryStore`, `IngestWorker`, `OurbitClient`, `RiskConfig`)
+- Functions: `snake_case` (e.g. `score_universe`, `refresh_activity`, `evaluate_symbol`)
+- Constants: `UPPER_SNAKE_CASE` (e.g. `STORE`, `COOKIE`, `WRITE_DENIED`, `SESSION_ORDER`)
+- Private functions: `_snake_case` prefix (e.g. `_deny_write`, `_fanout`, `_age`)
+- Config properties: `snake_case` returning parsed values (e.g. `ingest_kline_interval_list`)
+
+### TypeScript/React
+
+- Component files: `page.tsx`, `layout.tsx`
+- Component functions: `PascalCase` (e.g. `export default function Dashboard()`)
+- Variables/functions: `camelCase`
+- CSS classes: `kebab-case` (semantic, not utility-based)
+
+### Domain Objects
+
+- Exchange symbols: `XXX_USDT` format (e.g. `BTC_USDT`, `ETH_USDT`, `SOL_USDT`)
+- Ourbit API intervals: `Min1`, `Min5`, `Min15`, `Min30`, `Min60`, `Hour4`, `Day1` — NEVER `1h` or `1d`
+- Signal statuses: `CREATED`, `CANDIDATE`, `VALIDATING`, `VALID`, `VALID_WITH_WARNING`, `WAITING_ENTRY`, `TRIGGERED`, `ACTIVE`, `TP1_HIT`, `TP2_HIT`, `EXPIRED`, `CANCELLED`
+- Directions: `LONG`, `SHORT`
+- Market regimes: `TRENDING_UP`, `TRENDING_DOWN`, `RANGING`, `HIGH_VOLATILITY`
+
+## Module Boundaries
+
+### Critical Invariants
+
+1. **`strategies.py`** — Pure rule evaluation. NO LLM calls, NO AI imports, NO network calls.
+2. **`risk.py`** — Deterministic risk checks and ATR geometry. NO LLM, NO exchange writes.
+3. **`evaluate_symbol`** (in `pipeline.py`) — Pure function. Input data → signal candidates.
+4. **`app/ai/`** — AI side-car. NEVER imported by strategies, risk, or signal evaluation. Accessed only via `ai/runtime.py` functions like `on_new_signals()`, `on_market_tick()`.
+
+### Module Responsibility
+
+| Module | Can Do | Cannot Do |
+|--------|--------|-----------|
+| `trading/strategies.py` | Evaluate strategy rules against features | Call LLM, make network requests, write to DB |
+| `trading/risk.py` | Validate risk limits, compute geometry | Place orders, modify positions |
+| `trading/paper.py` | Simulate positions, track P&L | Execute real trades |
+| `trading/backtest.py` | Run historical simulations | Access live exchange data |
+| `ai/` | Enqueue AI tasks, manage budget/cache | Modify signals, place orders, change risk config |
+| `ourbit/rest.py` | Read market data from Ourbit | Place orders (blocked by `write_paths_denied`) |
+| `online/` | Gate and control external API access | Bypass own policy |
+
+## Code Style
+
+### Python
+
+- Type hints on all function signatures.
+- `from __future__ import annotations` at top of files using modern type syntax.
+- f-strings for formatting. Use `%s` style in `log.debug/warning/exception` for performance.
+- Early returns over deep nesting.
+- `dataclass` for structured configs (e.g. `RiskConfig`).
+- `BaseModel` for API request/response validation (e.g. `LoginIn`, `StrategyIn`, `BacktestIn`).
+
+### Error Handling
+
+- `log.exception()` for unexpected errors (includes traceback).
+- `log.debug()` for expected skips (kline fetch failure, ticker unavailable).
+- `log.warning()` for recoverable issues (rate limiting, upstream errors).
+- Never catch `Exception` silently — at minimum log it.
+- `HTTPException` for API error responses. Use appropriate status codes (400, 401, 404, 409, 502, 503).
+
+## Import Rules
+
+1. **Never import from `app/models/`** in domain logic. Models are in `app/domain/models.py`.
+2. **Never import from `app/ai/`** in `trading/strategies.py` or `trading/risk.py`.
+3. **Lazy imports** are acceptable for circular dependency avoidance or optional features (e.g. `from app.ai.runtime import get_runtime` inside a function).
+4. **`app/storage/memory.py`** exports `STORE` — the global singleton. Import it directly.
+
+## Configuration
+
+- All settings defined in `app/config.py` as `Settings(BaseSettings)`.
+- Env vars are `SCREAMING_SNAKE_CASE`.
+- Config properties that parse comma-separated lists: return `list[str]` or `set[str]`.
+- Boolean flags for features: `*_enabled` (e.g. `ai_enabled`, `news_enabled`, `clickhouse_enabled`).
+- Never read env vars directly with `os.environ` — always go through `Settings`.
+
+## API Response Format
+
+- All responses are plain dicts serialized with orjson.
+- List endpoints: `{"items": [...], ...metadata}`.
+- Detail endpoints: single dict with all fields.
+- Error responses: `{"detail": "message"}` with appropriate HTTP status.
+- Timestamps in responses are epoch seconds (float) unless ISO 8601 is required.
+
+## Observability
+
+- Prometheus metrics in `app/observability/metrics.py`.
+- Label enums: strategy names, alert types, session names.
+- Latency histograms for key operations (feature calculation, market events, flow).
+- Gauges for active state (paper positions, open signals, running backtests).
+
+## Documentation
+
+- Module-level docstrings: one-line description of the module's purpose.
+- No inline comments unless the logic is genuinely non-obvious.
+- `AGENTS.md` is the source of truth for architecture decisions.
+- Domain terminology documented in `docs/knowledge/terminology.md`.
+
+## Things to Never Do
+
+1. **Never use `json` module.** Use `orjson`.
+2. **Never use Ourbit interval names like `1h` or `1d` in API calls.** Use `Min60`, `Day1`.
+3. **Never assume Redis keys.** Check `docs/data/redis-schema.md`.
+4. **Never treat Activity as a signal.** It is a market metric.
+5. **Never treat Volatility Expansion as directional.** It does not mean BUY or SELL.
+6. **Never import from `app/models/` for domain logic.**
+7. **Never bypass the online data policy gate.**
+8. **Never add comments explaining what the code does.** The code should be self-documenting. Add comments only for "why" when the reason is not obvious from the code itself.
+9. **Never use utility CSS classes or utility-first frameworks.** Use semantic class names.
+10. **Never commit secrets, keys, or passwords to source code.**

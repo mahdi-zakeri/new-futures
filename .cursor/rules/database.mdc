@@ -1,0 +1,135 @@
+---
+description: Database patterns for PostgreSQL, Redis, and ClickHouse
+globs:
+  - apps/api/app/storage/**/*.py
+  - apps/api/app/models/**/*.py
+  - infra/postgres/init.sql
+  - infra/clickhouse/init.sql
+  - apps/api/**/*.py
+---
+
+# Database Patterns
+
+## Three-Database Architecture
+
+| Database | Role | Access Pattern |
+|----------|------|----------------|
+| PostgreSQL 16 | Primary persistence | SQLAlchemy async via `asyncpg` |
+| Redis 7 | Cross-process cache + pub/sub | `redis.asyncio` (async) |
+| ClickHouse 24.8 | Historical time-series | `clickhouse_connect` (sync, batch insert) |
+
+## PostgreSQL
+
+### Schema (`infra/postgres/init.sql`)
+
+Core tables:
+- `intel_scores` — Symbol scoring snapshots (JSONB payload, opportunity score)
+- `intel_alerts` — Alert queue (symbol, type, severity, message, timestamp)
+- `audit_log` — Audit trail (actor, action, detail JSONB)
+- `scoring_config` — Scoring weight configuration (singleton row)
+- `watchlists` — User watchlists (name, owner, symbols JSONB)
+- `strategies`, `strategy_versions` — Strategy definitions and version history
+- `signals` — Signal records with full state
+- `signal_validation_events`, `signal_state_transitions` — Signal lifecycle audit
+- `signal_targets`, `signal_outcomes` — Entry/exit targets and final outcomes
+- `backtest_runs` — Backtest results (config + result JSONB)
+- `paper_positions`, `position_events`, `position_stop_history`, `position_tp_history` — Paper trading
+- `trade_executions` — Trade execution log
+- `session_definitions` — Trading session definitions (ASIA, LONDON, NEW_YORK)
+- `ai_tasks`, `ai_requests`, `ai_analyses` — AI layer audit and cost tracking
+- `ai_news_articles`, `ai_news_events`, `ai_news_signals` — News intelligence
+- `ai_usage_daily` — Daily AI cost/usage aggregation
+- `ai_feedback` — User feedback on AI outputs
+
+### Connection
+
+- URL: `DATABASE_URL` env var (default: `postgresql+asyncpg://ourbit:ourbit@localhost:5432/ourbit`)
+- Driver: `asyncpg` via SQLAlchemy async
+- Access: `app/storage/persist.py` for reads/writes
+
+### Conventions
+
+- JSONB columns for flexible payload storage (e.g. `payload JSONB NOT NULL`)
+- `TIMESTAMPTZ` for all timestamps
+- `BIGSERIAL` for auto-increment IDs, `TEXT` for string IDs (UUID hex)
+- Unique constraints enforced at DB level (e.g. `signal_state_transitions.event_id`)
+- No ORM models for hot path — read directly with `asyncpg` or raw SQL
+
+## Redis
+
+### Key Schema
+
+| Key | Type | TTL | Content |
+|-----|------|-----|---------|
+| `intel:universe` | String (orjson) | 300s | Full scored universe array |
+| `intel:alerts` | String (orjson) | 300s | Alert queue (max 500) |
+| `intel:trading` | String (orjson) | 300s | Trading overlay (signals, paper, activity, flow, news, vol-expansion) |
+
+### Pub/Sub
+
+- Channel: `intel` — publishes `"updated"` after each cache write.
+
+### Connection
+
+- URL: `REDIS_URL` env var (default: `redis://localhost:6379/0`)
+- Client: `redis.asyncio.from_url()` with `decode_responses=True`
+- Access: `app/storage/persist.py` → `Persistence` class
+
+### Patterns
+
+- Write path: `await self.redis.set(key, orjson.dumps(data), ex=300)`
+- Read path: `raw = await self.redis.get(key)` → `orjson.loads(raw)`
+- Pub/sub: `await self.redis.publish("intel", "updated")`
+- Cache trimming: Signals capped at `redis_cache_max_signals` (default 200), activity at `redis_cache_max_activity_symbols` (default 80).
+- Error handling: Redis failures are non-fatal — log debug, skip gracefully.
+
+### `MEMORY_STORE` Mode
+
+- When `MEMORY_STORE=true`, no Redis/PG/CH connections are created.
+- `Persistence` returns `None` for `self.redis` and `self.ch`.
+- All data lives in the in-process `MemoryStore`.
+- Tests always use this mode.
+
+## ClickHouse
+
+### Schema (`infra/clickhouse/init.sql`)
+
+```sql
+-- Time-series ticker snapshots (30-day TTL)
+ourbit.ticker_snapshots (ts, symbol, last_price, volume24, amount24, high24, low24, change24, funding, hold_vol)
+
+-- Historical OHLCV candles (180-day TTL)
+ourbit.klines (symbol, interval, ts, open, high, low, close, vol, amount)
+```
+
+### Engine
+
+- `ticker_snapshots`: `MergeTree` — append-only, partitioned by day, ordered by `(symbol, ts)`.
+- `klines`: `ReplacingMergeTree` — deduplicates on `(symbol, interval, ts)`.
+
+### Connection
+
+- URL: `CLICKHOUSE_URL` env var (default: `http://localhost:8123`)
+- Client: `clickhouse_connect.get_client()` (sync HTTP on port 8123)
+- Feature flag: `CLICKHOUSE_ENABLED=false` by default.
+
+### Write Pattern
+
+```python
+# Batch insert from Persistence.insert_tickers()
+self.ch.insert("ourbit.ticker_snapshots", payload, column_names=[...])
+```
+
+### Conventions
+
+- Only historical data goes to ClickHouse. Hot-path reads stay in Redis/MemoryStore.
+- Inserts are fire-and-forget — failures are logged and skipped.
+- TTL is managed by ClickHouse (`TTL toDate(ts) + INTERVAL N DAY`).
+
+## Storage Access Rules
+
+1. **Never import from `app/models/` for domain logic.** Domain models live in `app/domain/`.
+2. **All hot-path data flows through `STORE` (MemoryStore).** DB writes are async/batched.
+3. **Redis is the bridge** between Worker and API processes. Always hydrate from Redis when reading in API mode.
+4. **ClickHouse is optional.** If disabled, historical data is not persisted.
+5. **PostgreSQL is persistent.** All signal/strategy/backtest data must survive restarts.

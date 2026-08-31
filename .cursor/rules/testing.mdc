@@ -1,0 +1,133 @@
+---
+description: Testing patterns for the Ourbit Intelligence project
+globs:
+  - apps/api/tests/**/*.py
+  - apps/api/conftest.py
+  - apps/api/pyproject.toml
+---
+
+# Testing Patterns
+
+## Framework & Config
+
+- **Framework**: pytest 8.3+ with pytest-asyncio 0.24+
+- **Mocking**: respx 0.21+ (for httpx request mocking)
+- **Async mode**: `asyncio_mode = "auto"` — all `async def test_*` are automatically async
+- **Test path**: `apps/api/tests/`
+- **Run**: `cd apps/api && pytest -q`
+
+## Configuration (`apps/api/pyproject.toml`)
+
+```toml
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+```
+
+## Test Environment
+
+- Set `MEMORY_STORE=true` — uses `MemoryStore` instead of Redis/PG/CH.
+- Set `APP_ENV=test` — prevents background tasks (ingest, AI, hydrate) from starting in lifespan.
+- No external services needed. Tests are fully self-contained.
+
+## File Naming
+
+- Test files: `test_<module>.py` (e.g. `test_api.py`, `test_engine.py`, `test_deny_writes.py`)
+- One test file per feature/module being tested.
+
+## Existing Test Files
+
+| File | Coverage |
+|------|----------|
+| `test_api.py` | Health, rankings, symbol detail endpoints |
+| `test_deny_writes.py` | Write path denial for order/cancel/leverage endpoints |
+| `test_engine.py` | Analytics scoring engine |
+| `test_activity.py` | Market activity (تحرک) scoring |
+| `test_ai.py` | AI side-car runtime and policy |
+| `test_api.py` | API endpoint integration |
+| `test_continuation.py` | MTF continuation strategy |
+| `test_describe.py` | Signal description generation |
+| `test_news.py` | News pipeline and sentiment |
+| `test_online.py` | Online data policy gate |
+| `test_vol_expansion.py` | Volatility expansion detection |
+| + others | Additional module tests |
+
+## Testing Patterns
+
+### HTTP Endpoint Tests
+
+```python
+from fastapi.testclient import TestClient
+from app.main import app
+from app.storage.memory import STORE
+
+def test_health():
+    # Setup: populate STORE
+    STORE.put_tickers([...])
+    # ...
+
+    with TestClient(app) as client:
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        assert resp.json()["ok"] is True
+```
+
+### Async Tests
+
+```python
+@pytest.mark.asyncio
+async def test_async_operation():
+    result = await some_async_function()
+    assert result is not None
+```
+
+### Ourbit Client Mocking
+
+```python
+import respx
+
+@respx.mock
+async def test_client_call():
+    respx.get("https://futures.ourbit.com/market/ticker").mock(
+        return_value=httpx.Response(200, json=[{"symbol": "BTC_USDT", "lastPrice": 50000}])
+    )
+    client = OurbitClient(Settings())
+    data = await client.ticker()
+    assert data is not None
+```
+
+### Write Denial Tests
+
+```python
+async def test_write_endpoints_hard_denied():
+    client = OurbitClient(Settings())
+    with pytest.raises(OurbitDeniedError, match="never sends"):
+        await client.public_get("/api/v1/private/order/submit")
+    await client.aclose()
+```
+
+## Fixtures
+
+- Use `conftest.py` for shared fixtures.
+- Reset `STORE` state at the start of each test or via a fixture:
+  ```python
+  @pytest.fixture(autouse=True)
+  def reset_store():
+      STORE.__init__()  # or manually reset relevant attributes
+  ```
+- Use `Settings()` with defaults for test configs — `MEMORY_STORE=true` prevents DB connections.
+
+## Assertions
+
+- HTTP status codes: `assert resp.status_code == 200`
+- JSON structure: `assert "items" in resp.json()`
+- Business logic: direct function calls with known inputs/outputs
+- Denial: `pytest.raises(OurbitDeniedError, match="pattern")`
+
+## Things to Never Do
+
+1. **Never make real HTTP calls to Ourbit in tests.** Always mock with `respx`.
+2. **Never rely on external databases.** Use `MEMORY_STORE=true`.
+3. **Never test AI/LLM responses with real API calls.** Mock the provider.
+4. **Never leave STORE dirty between tests.** Clean up in fixtures.
+5. **Never import from `app/models/` in tests.** Use domain models from `app/domain/`.

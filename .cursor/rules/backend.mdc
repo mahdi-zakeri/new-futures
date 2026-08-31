@@ -1,0 +1,105 @@
+---
+description: Backend Python/FastAPI patterns for the Ourbit Intelligence project
+globs:
+  - apps/api/**/*.py
+---
+
+# Backend Development Rules
+
+## FastAPI Patterns
+
+- Use `async def` for all route handlers that do I/O. Use plain `def` for CPU-only helpers.
+- Access shared state via `request.app.state` (settings, client, persist, worker, ai_rt).
+- Use `Depends(get_settings)` for settings, `Depends(require_user)` for auth, `Depends(get_client)` for the Ourbit HTTP client.
+- All JSON responses must be **orjson**-serializable dicts. Never return Pydantic models directly from endpoints.
+- Rate limiting via `slowapi`: `@limiter.limit("N/minute")` on sensitive endpoints.
+
+## Configuration
+
+- All env vars are defined in `app/config.py` as `Settings(BaseSettings)`.
+- Access settings via `get_settings()` (lru-cached singleton). Never instantiate `Settings()` directly in production code.
+- Comma-separated lists use `@property` helpers (e.g. `ingest_kline_interval_list`, `cors_origin_list`).
+- `app_env` controls behavior: `"development"`, `"production"`, `"test"`.
+
+## Serialization
+
+- **Always use `orjson`**, never `import json` for serialization.
+- `orjson.dumps()` for encoding, `orjson.loads()` for decoding.
+- When serializing `datetime` objects, use `default=str` with `orjson.dumps()`.
+- Frontend expects camelCase keys in responses (e.g. `lastPrice`, `volume24`, `signalScore`).
+
+## Storage Layer
+
+- `app/storage/memory.py` → `MemoryStore` (singleton `STORE`). In-process dict-backed store.
+- `app/storage/persist.py` → `Persistence` class. Wraps Redis and ClickHouse.
+- Never bypass `STORE` for shared state. All workers write to `STORE`; all endpoints read from `STORE`.
+- `MEMORY_STORE=true` for tests — no external DBs needed.
+
+## Redis Keys
+
+| Key | Content | TTL |
+|-----|---------|-----|
+| `intel:universe` | Serialized scored universe | 300s |
+| `intel:alerts` | Serialized alert queue | 300s |
+| `intel:trading` | Serialized signals, paper, activity, flow, news, etc. | 300s |
+
+- Channel `intel` publishes `"updated"` after each cache write.
+- Cache limits: `redis_cache_max_signals`, `redis_cache_max_activity_symbols`, `redis_cache_max_vol_expansion_symbols`.
+
+## Worker Pattern
+
+- `app/workers/ingest.py` → `IngestWorker` class with `async run()` and `async cycle()`.
+- Main loop: poll tickers → score universe → emit alerts → enrich klines (periodic) → enrich micro (periodic) → enrich news (periodic).
+- `_trading_overlay()` runs after scoring: evaluates strategies, advances signal lifecycle, refreshes paper positions.
+- Graceful shutdown: `worker.stop()` sets `_stop` event; main loop checks between cycles.
+
+## API Router Organization
+
+- `app/api/trading.py` — All trading endpoints under `/api/v1/trading/`
+- `app/api/news.py` — News endpoints
+- `app/api/ai.py` — AI analysis endpoints
+- `app/api/online.py` — Online data policy endpoints
+- `app/api/replay.py` — Historical replay endpoints
+- `app/api/v1.py` — Core intel endpoints
+- Health endpoints are defined directly in `app/main.py`: `/health`, `/health/live`, `/health/ready`
+- Metrics endpoint: `/metrics` (Prometheus format)
+
+## Online Data Policy
+
+- Every external API call must go through `online_scope()` context manager.
+- `app/online/gate.py` → `authorize()` checks per-request decisions.
+- `app/online/policy.py` → policy evaluation (mode, features, sources, symbols, timeframes).
+- `app/online/schema.py` → data type registry.
+- `OnlineDeniedError` is raised when policy denies a request; catch and return 503.
+
+## Error Handling
+
+- Ourbit API errors: catch `OurbitHttpError` (status, body, url) and `OurbitDeniedError` (write blocked).
+- HTTP errors returned to frontend: `HTTPException(status_code, detail)`.
+- Internal errors: log with `log.exception()` or `log.debug()`, never expose stack traces in responses.
+- Rate limit (429): handled by `slowapi` middleware.
+
+## Logging
+
+- Use `logging.getLogger("ourbit.<module>")` — e.g. `ourbit.worker`, `ourbit.rest`, `ourbit.persist`.
+- `log.debug()` for routine skips. `log.warning()` for recoverable errors. `log.exception()` for unexpected failures.
+- Never log API keys or secrets. Use `mask_key()` from `app.ourbit.rest` for partial redaction.
+
+## WebSocket Endpoints
+
+- `/v1/intel/ws` — Full intel snapshot (summary)
+- `/ws/markets` — Market rankings
+- `/ws/alerts` — Alert feed
+- `/ws/orderbook/{symbol}` — Per-symbol orderbook (polls STORE every 1s)
+- Auth check via cookie on connect. Close with code 4401 if unauthenticated.
+- Fan-out pattern: poll `STORE._rev` for changes, send only on revision bump.
+
+## Testing
+
+- Run tests: `cd apps/api && pytest -q`
+- `MEMORY_STORE=true` for tests — no Redis/PG/CH needed.
+- `asyncio_mode = "auto"` — all `async def test_*` run as async automatically.
+- Use `fastapi.testclient.TestClient` for HTTP endpoint tests.
+- Use `respx` for mocking httpx calls to Ourbit API.
+- Store cleanup: `STORE.put_tickers([])` or `STORE.__init__()` in fixtures.
+- Never make real network calls in tests. Mock `OurbitClient` methods.

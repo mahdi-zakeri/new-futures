@@ -1,0 +1,15 @@
+---
+description: Ingest worker cycle — Redis is cross-process truth
+globs: apps/api/app/workers/**/*.py
+alwaysApply: false
+---
+
+# Ingest worker
+
+- `IngestWorker.cycle()` writes `STORE`, then persist to Redis. API hydrates from Redis when ingest is out-of-process.
+- Wrap every Ourbit/RSS fetch in `online_scope`. Catch `OnlineDeniedError`; do not retry as a tight loop.
+- Do not block the cycle on AI. Do not place orders. Do not invent ticker/kline rows.
+- New overlay (activity/flow/vol-expansion/performance): compute in-cycle, sync the Redis `intel:trading` blob, or the API process will serve stale empty state.
+- Intervals: `Min1`, `Min5`, `Min60`, `Hour4`, `Day1` only.
+
+Canonical: `docs/knowledge/code-map.md` (workers), `docs/data/redis-schema.md`.

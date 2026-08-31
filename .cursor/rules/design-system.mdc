@@ -1,0 +1,37 @@
+---
+description: Global UI/UX design system
+alwaysApply: true
+---
+
+# Design System
+
+The project MUST follow the design system defined in /DESIGN.md.
+
+## Mandatory Rules
+
+- Read DESIGN.md before making UI changes.
+- Do not invent colors outside the design system.
+- Do not invent typography outside the design system.
+- Do not introduce arbitrary spacing values when a design token exists.
+- Do not introduce arbitrary border radii.
+- Do not introduce unnecessary shadows.
+- Prefer existing components over creating new components.
+- Preserve visual consistency across all pages.
+- Follow the documented responsive behavior.
+- Follow the documented accessibility requirements.
+
+## Implementation
+
+Before creating or modifying a UI component:
+
+1. Inspect DESIGN.md.
+2. Inspect existing reusable components.
+3. Inspect existing design tokens.
+4. Reuse existing components/tokens whenever possible.
+5. Only create new UI primitives when no suitable component exists.
+
+## Design Quality
+
+The UI should feel intentional, coherent, restrained, and production-ready.
+
+Never compensate for missing design context by inventing a new visual style.
