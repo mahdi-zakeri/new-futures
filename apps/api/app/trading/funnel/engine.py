@@ -13,7 +13,6 @@ import time
 from typing import Any
 
 from app.trading.activity.schema import ACTIVITY_TFS
-from app.trading.features import TF_MAP
 from app.trading.funnel.schema import (
     DEFAULT_COHERENT_PATTERNS,
     GATE_DESCRIPTORS,

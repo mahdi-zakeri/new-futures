@@ -23,7 +23,6 @@ def build_alerts(
     alerts: dict[str, dict[str, Any]] = {}
     n = int(metrics.get("sampleSize") or 0)
     dd = (metrics.get("drawdown") or {}).get("currentDrawdown")
-    max_dd = (metrics.get("drawdown") or {}).get("maxDrawdown")
     book_dd = float((book or {}).get("drawdown") or 0)
 
     def put(kind: str, severity: str, title: str, explanation: str, value: Any, threshold: Any, action: str) -> None:

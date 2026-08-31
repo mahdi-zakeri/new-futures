@@ -268,7 +268,6 @@ async def test_news_ingest_clusters_via_runtime():
 
 
 def test_ai_routes_exist():
-    rt = _rt()
     with TestClient(app) as client:
         assert client.get("/api/v1/ai/status").status_code == 200
         assert client.get("/api/v1/ai/usage").status_code == 200

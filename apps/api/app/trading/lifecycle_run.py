@@ -8,7 +8,6 @@ from typing import Any
 from app.trading.lifecycle import (
     ACTIVE,
     CREATED,
-    IN_TRADE,
     INVALIDATED,
     TRIGGERED,
     apply_position,

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 from fastapi.testclient import TestClient
 
 from app.ai.news import parse_rss
@@ -18,7 +16,7 @@ from app.news.gates import apply_news_gates
 from app.news.impact import decay_value, impact_score
 from app.news.normalize import canonical_url, parse_published
 from app.news.sentiment import sentiment_of
-from app.news.signals import news_as_of, to_news_signal
+from app.news.signals import news_as_of
 from app.news.sources import new_source
 from app.storage.memory import STORE
 from app.trading.backtest import run_backtest

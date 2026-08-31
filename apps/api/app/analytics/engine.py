@@ -411,7 +411,6 @@ def score_universe(
     funding_hist_std = funding_hist_std or {}
     w = normalize_weights(weights)
 
-    n = len(tickers)
     ranges = [ticker_range_pct(t) for t in tickers]
     abs_ret = [abs(_f(t.get("riseFallRate"))) for t in tickers]
     vols = [_f(t.get("volume24")) for t in tickers]

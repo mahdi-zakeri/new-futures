@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 Mode = Literal["offline", "cached", "selective", "full"]
 SymbolMode = Literal["all", "whitelist", "blacklist"]

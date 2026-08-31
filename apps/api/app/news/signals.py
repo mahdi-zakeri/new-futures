@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
-from app.news.impact import decay_impact, decay_value, impact_label
+from app.news.impact import decay_impact, decay_value
 
 
 def signal_state(event: dict[str, Any], impact_now: float) -> str:
