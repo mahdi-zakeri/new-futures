@@ -20,7 +20,7 @@ Weights (renormalized over AVAILABLE only; if available mass &lt; 0.50 → `cove
 |-----------|----------------|----------------|
 | price_movement | 0.20 | AVAILABLE |
 | relative_volatility | 0.20 | AVAILABLE |
-| relative_volume | 0.20 | AVAILABLE if prior vol SMA &gt; 0 |
+| relative_volume | 0.20 | AVAILABLE if `compute_features()`'s 20-bar USDT-notional SMA (`kl.amount`) &gt; 0 (shared with strategy gates/replay/funnel); UNAVAILABLE if amount is missing/zero — never falls back to contract count (`kl.vol`) |
 | range_expansion | 0.10 | AVAILABLE |
 | momentum | 0.10 | AVAILABLE if enough bars |
 | trade_activity | 0.05 | UNAVAILABLE until deal EWMA |
@@ -69,3 +69,8 @@ Optional keys: `min_activity_score`, `require_activity_acceleration`, `require_a
 ## Out of MVP
 
 Full-universe 1m, liquidation feed, AI commentary of activity, replacing opportunity, session EWMA until enough bars.
+
+## Changelog
+
+- **2026-09-03** — **Values breaking change** (API shape unchanged): `relativeVolume` / `volumeZscore` (and the shared `compute_features()` volume family: `relative_volume`, `volume_ratio`, `volume_zscore`, `volume_percentile`, `volume_class`, SMA/EMA/change) now measure **USDT notional** (`kl.amount`) instead of contract count (`kl.vol`). Self-inclusive 20-bar SMA and `<21`-bar vol-expansion fail-closed are unchanged; missing/zero `amount` is UNAVAILABLE (no silent `kl.vol` fallback). Threshold constants (1.5 / 2.0 / 3.0, funnel `min_relative_volume`) were **not** recalibrated in this change. No field renamed or removed.
+- **2026-08-31** — **Values breaking change** (API shape unchanged): `relativeVolume`/`volumeZscore` now source from `app/trading/features.py::compute_features()` — the same `relative_volume`/`volume_zscore` fields strategy gates, replay/backtest, and the funnel already use — instead of a separate local `prior-20-bar` SMA/z computation. Numbers may shift slightly (self-inclusive 20-bar SMA baseline vs the old prior-20-excluding-current baseline); `activity_history`/`activity_session_rvol` rolling buffers self-refresh with the new values over their existing FIFO windows, no reset performed. No field renamed or removed.

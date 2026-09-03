@@ -7,6 +7,7 @@ from typing import Any
 
 from app.analytics.engine import Klines
 from app.config import get_settings
+from app.trading.features import compute_features
 from app.trading.mtf import slice_completed
 from app.trading.vol_expansion import metrics as M
 from app.trading.vol_expansion.leverage import leverage_meta_for, parse_kv_table
@@ -151,7 +152,23 @@ def score_symbol(
     lev = leverage_meta_for(store, symbol, settings=settings)
     current_range_pct = (float(current_vol) * 100.0) if current_vol is not None else None
     eff = M.directional_efficiency(primary_kl, n=24 if primary_tf in ("5m", "15m") else 20)
-    vol_stats = M.volume_stats(primary_kl, 20)
+    # relative-volume ratio/zscore: read from compute_features() (the same field strategy
+    # gates/replay/funnel already use) instead of a local manual SMA, so this page's number
+    # matches everywhere else. Gate on USDT-notional bar count ourselves (this module's own
+    # "fail closed on missing data" contract) rather than trusting compute_features()'s
+    # neutral 1.0/0.0 fallback for <20 bars — matches the old volume_stats()'s exact
+    # lookback+1 threshold. Input is kl.amount (USDT), not kl.vol (contracts).
+    feat_vals = compute_features(symbol, primary_tf, primary_kl, ts).get("values") or {}
+    amt = primary_kl.amount or []
+    vol_bars = len(amt)
+    last_amt = amt[-1] if vol_bars else None
+    if vol_bars >= 21 and last_amt is not None and float(last_amt) > 0:
+        cur_vol = float(last_amt)
+        avg_vol = feat_vals.get("volume_sma")
+        volume_ratio_val = feat_vals.get("relative_volume")
+        volume_z_val = feat_vals.get("volume_zscore")
+    else:
+        cur_vol = avg_vol = volume_ratio_val = volume_z_val = None
     mtf = M.mtf_direction_agreement(signed_votes)
 
     oi = intel.get("openInterest")
@@ -179,7 +196,7 @@ def score_symbol(
         mtf_agreement=mtf.get("agreement"),
         mtf_bias=mtf.get("bias"),
         efficiency=eff.get("efficiency"),
-        volume_ratio=vol_stats.get("ratio"),
+        volume_ratio=volume_ratio_val,
         oi_change=oi_chg,
         liquidity_ok=bool(liq_ok) if liq_ok is not None else None,
         spread_bps=float(spread) if spread is not None else None,
@@ -204,7 +221,7 @@ def score_symbol(
         accelerating=bool(ladder.get("accelerating")),
         efficiency=eff.get("efficiency"),
         score=float(br["score"]),
-        volume_ratio=vol_stats.get("ratio"),
+        volume_ratio=volume_ratio_val,
     )
 
     last = float(ticker.get("lastPrice") or ticker.get("fairPrice") or primary_kl.close[-1] or 0)
@@ -253,10 +270,10 @@ def score_symbol(
         "directionalNet": eff.get("net"),
         "directionalTotal": eff.get("total"),
         "mtfDirection": mtf,
-        "volume": vol_stats.get("volume"),
-        "avgVolume": vol_stats.get("avg"),
-        "volumeRatio": vol_stats.get("ratio"),
-        "volumeZscore": vol_stats.get("zscore"),
+        "volume": cur_vol,
+        "avgVolume": avg_vol,
+        "volumeRatio": volume_ratio_val,
+        "volumeZscore": volume_z_val,
         "openInterest": float(oi) if oi is not None else None,
         "oiChange": oi_chg,
         "oiChanges": oi_changes,
@@ -429,6 +446,7 @@ def ensure_vol_expansion(
 
 def ingest_meta(store: Any) -> dict[str, Any]:
     board = getattr(store, "vol_expansion", None) or {}
+    scan = getattr(store, "vol_expansion_scan", None) or {}
     klines = getattr(store, "klines", None) or {}
     rows = 0
     for per in board.values():
@@ -437,6 +455,10 @@ def ingest_meta(store: Any) -> dict[str, Any]:
         "klineSymbols": len(klines),
         "boardSymbols": len(board),
         "boardRows": rows,
+        # Full sortable/scannable universe: detailed board ∪ lightweight scan tier. boardSymbols
+        # stays as-is (bootstrap-progress meaning the frontend already relies on) — this is the
+        # separate "how much of the market can rank_board() actually see" figure.
+        "universeSize": len(set(board) | set(scan)),
         "updatedAt": getattr(store, "updated_at", None),
     }
 

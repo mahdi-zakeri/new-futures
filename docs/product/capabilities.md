@@ -10,7 +10,7 @@ Status as of August 2026, from source.
 - Depth (top 20) and last ~50 deals for micro features
 - Funding rate on ticker; funding *history* API exists, not wired into scores
 - OI as ticker `holdVol` snapshot (no velocity until a second snapshot)
-- Feature engine (`technical:v1.5`)
+- Feature engine (`technical:v1.6`)
 - Regime tags + primary regime
 - Sessions + session analytics dashboard/heatmap
 - Strategies: momentum long/short, MTF continuation, mean reversion, custom AND rules

@@ -13,6 +13,11 @@ const SORTS: [string, string][] = [
   ["directionalEfficiency", "Efficiency"],
   ["volumeRatio", "Volume"],
   ["oiChange", "OI"],
+  ["change5m", "5m Δ"],
+  ["change15m", "15m Δ"],
+  ["change1h", "1h Δ"],
+  ["change4h", "4h Δ"],
+  ["change24hMtf", "24h Δ"],
 ];
 
 type Row = {
@@ -43,6 +48,7 @@ type IngestMeta = {
   klineSymbols?: number;
   boardSymbols?: number;
   boardRows?: number;
+  universeSize?: number;
   updatedAt?: number | null;
 };
 
@@ -93,6 +99,7 @@ function heatColor(r: number | null | undefined) {
 export default function VolExpansionPage() {
   const [tf, setTf] = useState("15m");
   const [sort, setSort] = useState("signalScore");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [minScore, setMinScore] = useState("");
   const [minVol, setMinVol] = useState("");
   const [minVolu, setMinVolu] = useState("");
@@ -100,6 +107,7 @@ export default function VolExpansionPage() {
   const [state, setState] = useState("");
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [heat, setHeat] = useState<HeatCell[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [rankBy, setRankBy] = useState("signalScore");
@@ -112,7 +120,7 @@ export default function VolExpansionPage() {
 
   function load() {
     if (initialLoad) setLoading(true);
-    const params = new URLSearchParams({ timeframe: tf, sort, limit: "150" });
+    const params = new URLSearchParams({ timeframe: tf, sort, dir: sortDir, limit: "150" });
     if (minScore) params.set("min_score", minScore);
     if (minVol) params.set("min_vol_ratio", minVol);
     if (minVolu) params.set("min_volume_ratio", minVolu);
@@ -120,13 +128,16 @@ export default function VolExpansionPage() {
     if (state) params.set("state", state);
     if (q) params.set("q", q);
     Promise.all([
-      api<{ items: Row[]; freshness?: string; updatedAt?: number; ingest?: IngestMeta }>(`/api/v1/trading/vol-expansion?${params}`),
+      api<{ items: Row[]; freshness?: string; updatedAt?: number; ingest?: IngestMeta; total?: number }>(
+        `/api/v1/trading/vol-expansion?${params}`
+      ),
       api<{ items: HeatCell[] }>(`/api/v1/trading/vol-expansion/heatmap?limit=30`),
       api<{ items: Alert[] }>(`/api/v1/trading/vol-expansion/signals?limit=20&min_score=50`),
       api<{ items: Row[] }>(`/api/v1/trading/vol-expansion/rankings?by=${rankBy}&timeframe=${tf}&limit=8`),
     ])
       .then(([scan, hm, al, _rk]) => {
         setRows(scan.items || []);
+        setTotal(scan.total ?? scan.ingest?.universeSize ?? null);
         setFreshness(scan.freshness || "STALE");
         setUpdatedAt(scan.updatedAt ? scan.updatedAt * 1000 : null);
         setIngest(scan.ingest || null);
@@ -144,9 +155,32 @@ export default function VolExpansionPage() {
     const ms = rows.length === 0 && initialLoad ? 3000 : 8000;
     const id = setInterval(load, ms);
     return () => clearInterval(id);
-  }, [tf, sort, minScore, minVol, minVolu, dir, state, q, rankBy, rows.length, initialLoad]);
+  }, [tf, sort, sortDir, minScore, minVol, minVolu, dir, state, q, rankBy, rows.length, initialLoad]);
 
   const topRank = useMemo(() => rows.slice(0, 8), [rows]);
+
+  function toggleSort(sortKey: string) {
+    if (sort === sortKey) {
+      setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+    } else {
+      setSort(sortKey);
+      setSortDir("desc");
+    }
+  }
+
+  function SortableTh({ label, sortKey }: { label: string; sortKey: string }) {
+    const active = sort === sortKey;
+    return (
+      <th
+        onClick={() => toggleSort(sortKey)}
+        style={{ cursor: "pointer", userSelect: "none", whiteSpace: "nowrap" }}
+        title={`Sort whole board by ${label} (click again to reverse)`}
+      >
+        {label}
+        {active ? (sortDir === "asc" ? " ▲" : " ▼") : ""}
+      </th>
+    );
+  }
 
   return (
     <main>
@@ -164,6 +198,11 @@ export default function VolExpansionPage() {
             {rows.length === 0 && (ingest.klineSymbols ?? 0) > 0 ? " · scoring…" : ""}
           </span>
         ) : null}
+        {total != null ? (
+          <span className="chip" title="Full live universe scanned before the display limit truncated it">
+            Showing {rows.length} of {total}
+          </span>
+        ) : null}
       </div>
       <div className="toolbar">
         {TFS.map((x) => (
@@ -173,11 +212,6 @@ export default function VolExpansionPage() {
         ))}
       </div>
       <div className="toolbar">
-        {SORTS.map(([id, label]) => (
-          <button key={id} type="button" className={id === sort ? "primary" : ""} onClick={() => setSort(id)}>
-            {label}
-          </button>
-        ))}
         <input placeholder="Symbol" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 100 }} />
         <input placeholder="Min score" value={minScore} onChange={(e) => setMinScore(e.target.value)} style={{ width: 90 }} />
         <input placeholder="Min vol×" value={minVol} onChange={(e) => setMinVol(e.target.value)} style={{ width: 80 }} />
@@ -281,20 +315,20 @@ export default function VolExpansionPage() {
             <tr>
               <th>#</th>
               <th>Symbol</th>
-              <th>Price</th>
-              <th>5m</th>
-              <th>15m</th>
-              <th>1h</th>
-              <th>4h</th>
-              <th>24h</th>
-              <th>5m |Δ|</th>
-              <th>1h |Δ|</th>
-              <th>Vol×</th>
-              <th>Accel</th>
-              <th>Eff</th>
-              <th>Volu×</th>
-              <th>OI</th>
-              <th>Score</th>
+              <SortableTh label="Price" sortKey="price" />
+              <SortableTh label="5m" sortKey="change5m" />
+              <SortableTh label="15m" sortKey="change15m" />
+              <SortableTh label="1h" sortKey="change1h" />
+              <SortableTh label="4h" sortKey="change4h" />
+              <SortableTh label="24h" sortKey="change24h" />
+              <SortableTh label="5m |Δ|" sortKey="avgAbs5m" />
+              <SortableTh label="1h |Δ|" sortKey="avgAbs1h" />
+              <SortableTh label="Vol×" sortKey="volatilityRatio" />
+              <SortableTh label="Accel" sortKey="volatilityAcceleration" />
+              <SortableTh label="Eff" sortKey="directionalEfficiency" />
+              <SortableTh label="Volu×" sortKey="volumeRatio" />
+              <SortableTh label="OI" sortKey="oiChange" />
+              <SortableTh label="Score" sortKey="signalScore" />
               <th>State</th>
               <th>Dir</th>
             </tr>

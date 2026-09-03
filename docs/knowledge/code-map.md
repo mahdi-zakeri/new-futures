@@ -20,8 +20,6 @@
 |------|---------------|
 | `rest.py` | `OurbitClient`: async HTTP client for Ourbit contract REST. Signs private requests, enforces `write_paths_denied`, handles 429/backoff. |
 | `signing.py` | HMAC-SHA256 request signing for Ourbit API. `contract_sign()`, `sorted_query_string()`. |
-| `clients.py` | Additional client utilities or transport wrappers. |
-| `ws.py` | Ourbit WebSocket client for real-time data streams. |
 
 ### `analytics/` — Scoring Engine
 
@@ -51,7 +49,7 @@
 | `contract_specs.py` | Merge minVol/volUnit/fee/listing onto STORE.contracts (does not classify leverage tiers). |
 | `funding_ingest.py` | Paginate Ourbit funding history into STORE.funding_history. |
 | `replay.py` | Historical replay with virtual clock. Calls `mtf.slice_completed()` for data integrity. |
-| `features.py` | Deterministic OHLC/volume/order-flow features: `compute_features()`. Reuses `analytics.engine` indicators. |
+| `features.py` | Deterministic OHLC/order-flow features plus USDT-notional volume family (`compute_features()`). Reuses `analytics.engine` indicators. |
 | `regime.py` | Market regime classification: `primary_regime()`, `ema_trend()`, `regime_tags()`. |
 | `mtf.py` | Multi-timeframe analysis: `analyze_timeframes()`, `enrich_klines()`, `slice_completed()`. |
 | `sessions.py` | Trading session detection: `session_for_ts()`, `active_sessions()`, `allowed()`. |
@@ -92,19 +90,19 @@
 | `score.py` | Individual symbol expansion scoring. |
 | `metrics.py` | Expansion metrics computation (ATR ratio, Bollinger squeeze, etc.). |
 | `rank.py` | Rank symbols by expansion score. |
-| `events.py` | Expansion event emission. |
 | `schema.py` | Pydantic schemas for expansion data. |
 
 ### `trading/performance/` — Trader Performance Analytics
 
 | File | Responsibility |
 |------|---------------|
-| `engine.py` | Performance analytics engine: aggregates closed trades into metrics. |
+| `engine.py` | Performance snapshot for one source (`paper` or `live`). Never blends the two books. |
 | `closed.py` | Closed trade analysis (win rate, avg R:R, streak analysis). |
 | `rr.py` | Risk:reward distribution analysis. |
 | `behavior.py` | Trading behavior patterns (overtrading, revenge trading, etc.). |
 | `metrics.py` | Performance metric computation (Sharpe, Sortino, max drawdown). |
 | `ourbit_live.py` | Fetch live positions/trades from Ourbit (read-only). |
+| `capital_risk.py` | Capital-at-risk over real Ourbit closed history only. Never reads `STORE.paper`. |
 | `insights.py` | Generate human-readable performance insights. |
 | `alerts.py` | Performance-based alerts (consecutive losses, drawdown breach). |
 
@@ -120,15 +118,13 @@
 | `context.py` | Build context payload for AI prompts (market data, scores, history). |
 | `prompts.py` | Prompt templates for different AI tasks. |
 | `provider.py` | OpenRouter API provider wrapper. |
-| `agents.py` | LangChain agent definitions. |
-| `tools.py` | LangChain tools (data access, analysis helpers). |
+| `tools.py` | STORE read helpers for `runtime.research()` (not LangChain tools). |
 | `tasks.py` | AI task definitions (market analysis, news summary, etc.). |
 | `schemas.py` | Pydantic schemas for AI inputs/outputs. |
 | `cache.py` | AI response caching (avoid duplicate calls). |
 | `circuit.py` | Circuit breaker for AI provider failures. |
 | `queue.py` | Async task queue for AI requests. |
-| `router.py` | AI API router (exposes AI endpoints to frontend). |
-| `news/` | News-specific AI analysis sub-module. |
+| `news/` | Thin re-exports of `app.news.*` for the sidecar. |
 
 ### `news/` — News Pipeline
 
@@ -233,9 +229,9 @@
 | `/leverage` | Exchange max-leverage category directory (click through to vol-expansion). |
 | `/funding` | Funding rate monitor across symbols. |
 | `/signals` | Active and historical trading signals. |
-| `/positions` | Position monitor (paper + live if connected). |
-| `/portfolio` | Portfolio overview and allocation. |
-| `/performance` | Trader performance analytics. |
+| `/positions` | Live Ourbit positions (read-only). Paper book is `/portfolio`. |
+| `/portfolio` | Standing paper-simulation book (not live, not backtest). |
+| `/performance` | Trader performance: LIVE ACCOUNT vs PAPER SIMULATION tabs (never blended). |
 | `/backtests` | Backtest runner and results list. |
 | `/backtests/[id]` | Individual backtest result detail. |
 | `/ai` | AI analysis interface. |
@@ -257,6 +253,7 @@
 | `lib/table.tsx` | `RankTable`, `Bar`, legacy `fmtPct`. |
 | `lib/AnalyticBars.tsx` | Semantic horizontal bars. |
 | `lib/PriceChart.tsx` | Candle chart + viewport. |
+| `lib/ui/SourceBanner.tsx` | LIVE / PAPER / BACKTEST / MARKET source banner. |
 
 ## Infrastructure
 

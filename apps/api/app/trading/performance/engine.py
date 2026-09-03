@@ -35,6 +35,7 @@ def build_performance_snapshot(
 
     if src == "live":
         trades = enrich_quality(list(live_trades or getattr(store, "live_closed_trades", None) or []))
+        trades = [t for t in trades if t.get("account") != "paper"]
         meta = live_meta or getattr(store, "live_account_meta", None) or {}
         from app.trading.performance.ourbit_live import live_data_quality
 
@@ -55,6 +56,7 @@ def build_performance_snapshot(
         alert_book = {"drawdown": 0.0, "equity": open_book.get("equity")}
     else:
         trades = enrich_quality(normalize_closed_from_paper(book, signals))
+        trades = [t for t in trades if t.get("account") != "live"]
         dq = data_quality(trades, book)
         initial = float(cfg.initial_capital)
         open_book = {

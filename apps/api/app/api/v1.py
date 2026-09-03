@@ -235,7 +235,13 @@ async def positions(client: OurbitClient = Depends(get_client), _: str = Depends
     except (OnlineDeniedError, OurbitHttpError, OurbitDeniedError) as exc:
         risk_analysis = {"available": False, "reason": type(exc).__name__}
 
-    return {"open": open_pos, "history": hist, "riskAnalysis": risk_analysis}
+    return {
+        "source": "live",
+        "label": "Live Ourbit account — not paper simulation",
+        "open": open_pos,
+        "history": hist,
+        "riskAnalysis": risk_analysis,
+    }
 
 
 @router.get("/orders")
@@ -251,7 +257,13 @@ async def orders(symbol: str = "BTC_USDT", client: OurbitClient = Depends(get_cl
         raise HTTPException(409, str(exc)) from exc
     except OurbitHttpError as exc:
         raise HTTPException(502, "upstream error") from exc
-    return {"open": open_o, "history": hist, "deals": deals}
+    return {
+        "source": "live",
+        "label": "Live Ourbit account orders — not paper simulation",
+        "open": open_o,
+        "history": hist,
+        "deals": deals,
+    }
 
 
 @router.get("/settings/scoring")

@@ -2,7 +2,25 @@
 
 > Rolling window of last 10 significant changes. Oldest entries removed when full.
 
-## 1. Leverage catalog page
+## 1. Volume features use USDT notional
+- **Date**: 2026-09-03
+- **Author**: agent
+- **Files**: `apps/api/app/trading/features.py`, `apps/api/app/trading/vol_expansion/engine.py`, `apps/api/tests/test_relative_volume_consolidation.py`, `docs/market/market-activity.md`, `docs/market/volatility-expansion.md`, `apps/web/app/vol-expansion/[symbol]/page.tsx`
+- **What**: `compute_features()` volume family (`relative_volume` and siblings) now reads `kl.amount` (USDT), fail-closed if amount missing/zero — no `kl.vol` fallback. Thresholds unchanged pending shadow-comparison sign-off. Not committed/merged.
+
+## 2. Duplication audit (Tier 1 dead-code)
+- **Date**: 2026-09-03
+- **Author**: agent
+- **Files**: removed `app/ai/agents.py`, `app/ai/router.py`, `app/ourbit/clients.py`, `app/ourbit/ws.py`, `app/trading/vol_expansion/events.py`, empty `app/models/`; `docs/working-memory/duplication-audit-2026-09-03.md`
+- **What**: Zero-reference cleanup only. Tape/chart/AI overlaps documented as Tier 2 — not merged.
+
+## 2. Paper vs live performance split
+- **Date**: 2026-09-01
+- **Author**: agent
+- **Files**: `apps/api/app/trading/performance/engine.py`, `apps/api/app/api/trading.py`, `apps/api/app/api/v1.py`, `apps/web/app/performance/page.tsx`, `apps/web/app/portfolio/page.tsx`, `apps/web/app/positions/page.tsx`, `apps/web/app/orders/page.tsx`, `apps/web/lib/ui/SourceBanner.tsx`
+- **What**: No blended paper+live metrics. Dedicated `/performance/live` and `/performance/paper`. UI source banners. Capital-at-risk already live-only (unchanged math; isolation test strengthened).
+
+## 2. Leverage catalog page
 - **Date**: 2026-08-30
 - **Author**: agent
 - **Files**: `apps/web/app/leverage/page.tsx`, `apps/web/lib/ui/AppHeader.tsx`, `apps/api/app/api/trading.py`, `apps/api/app/trading/vol_expansion/leverage.py`
@@ -56,18 +74,6 @@
 - **Files**: `apps/api/app/main.py:113-120`
 - **What**: Added HTTP middleware that sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on all responses.
 
-## 9. Write Paths Denied Hard Block
-- **Date**: 2026-08-22
-- **Author**: @mahdi
-- **Files**: `apps/api/app/config.py:113-128`, `apps/api/app/ourbit/rest.py:56-60`
-- **What**: Added `write_paths_denied` tuple in Settings with 14 blocked endpoints. `OurbitClient._deny_write()` checks every request against this list before sending to Ourbit.
-
-## 10. Paper Trading Lifecycle
-- **Date**: 2026-08-20
-- **Author**: @mahdi
-- **Files**: `apps/api/app/trading/paper.py`, `apps/api/app/trading/lifecycle_run.py`
-- **What**: Implemented paper position tracking with signal-driven entry/exit. `on_price()` updates PnL on each tick. Lifecycle states: CREATED → VALIDATING → VALID → TRIGGERED → ACTIVE → TP1_HIT → TP2_HIT → CLOSED.
-
 ## Last Updated
 
-2026-08-30
+2026-09-03

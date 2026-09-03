@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -420,6 +420,7 @@ async def vol_expansion_scanner(
     request: Request,
     timeframe: str = "15m",
     sort: str = "signalScore",
+    dir: Literal["asc", "desc"] = "desc",
     min_score: float | None = None,
     min_vol_ratio: float | None = None,
     min_volume_ratio: float | None = None,
@@ -442,6 +443,7 @@ async def vol_expansion_scanner(
         STORE,
         timeframe=timeframe,
         sort=sort,
+        dir=dir,
         min_score=min_score,
         min_vol_ratio=min_vol_ratio,
         min_volume_ratio=min_volume_ratio,
@@ -457,13 +459,19 @@ async def vol_expansion_scanner(
     elif STORE.updated_at:
         age = time.time() - float(STORE.updated_at)
         freshness = "LIVE" if age < 15 else "DELAYED" if age < 90 else "STALE"
+    ingest = ingest_meta(STORE)
     return {
         "items": items,
         "timeframe": timeframe,
         "sort": sort,
+        "dir": dir,
+        # How much of the live universe rank_board() actually scanned before `limit` truncated
+        # it — lets the frontend say "showing top N of M" honestly instead of implying `items`
+        # is the whole market. See ingest.universeSize for the same figure.
+        "total": ingest.get("universeSize", 0),
         "updatedAt": STORE.updated_at,
         "freshness": freshness,
-        "ingest": ingest_meta(STORE),
+        "ingest": ingest,
         "exchange": "Ourbit",
         "note": "Volatility expansion ≠ high volatility alone. Score is not a BUY/SELL.",
     }
@@ -474,6 +482,7 @@ async def vol_expansion_rankings(
     request: Request,
     by: str = "signalScore",
     timeframe: str = "15m",
+    dir: Literal["asc", "desc"] = "desc",
     limit: int = 20,
     _: str = Depends(require_user),
 ):
@@ -484,7 +493,12 @@ async def vol_expansion_rankings(
     from app.trading.vol_expansion.rank import rank_board
 
     ensure_vol_expansion(STORE, timeframe=timeframe, limit=max(limit, 40))
-    return {"by": by, "timeframe": timeframe, "items": rank_board(STORE, timeframe=timeframe, sort=by, limit=limit)}
+    return {
+        "by": by,
+        "timeframe": timeframe,
+        "dir": dir,
+        "items": rank_board(STORE, timeframe=timeframe, sort=by, dir=dir, limit=limit),
+    }
 
 
 @router.get("/vol-expansion/heatmap")
@@ -832,14 +846,23 @@ def _paper_positions() -> list[dict[str, Any]]:
     return list(STORE.paper.get("positions") or []) + list(STORE.paper.get("closed") or [])
 
 
+def _last_marks() -> dict[str, Any]:
+    return {r["symbol"]: r["last"] for r in STORE.intel if r.get("symbol") and r.get("last") is not None}
+
+
 @router.get("/positions")
 async def list_paper_positions(request: Request, _: str = Depends(require_user)):
     persist = getattr(request.app.state, "persist", None)
     if persist:
         await persist.hydrate_store()
-    marks = {r["symbol"]: r["last"] for r in STORE.intel if r.get("symbol")}
+    marks = _last_marks()
     on_price(STORE.paper, marks, signals=STORE.signals)
-    return {"items": STORE.paper.get("positions") or [], "closed": STORE.paper.get("closed") or []}
+    return {
+        "source": "paper",
+        "label": "Paper / simulated fills — not live Ourbit positions",
+        "items": STORE.paper.get("positions") or [],
+        "closed": STORE.paper.get("closed") or [],
+    }
 
 
 @router.get("/positions/{pid}")
@@ -1077,9 +1100,12 @@ async def paper(request: Request, _: str = Depends(require_user)):
     persist = getattr(request.app.state, "persist", None)
     if persist:
         await persist.hydrate_store()
-    marks = {r["symbol"]: r["last"] for r in STORE.intel if r.get("symbol")}
+    marks = _last_marks()
     on_price(STORE.paper, marks, signals=STORE.signals)
-    return STORE.paper
+    book = dict(STORE.paper)
+    book["source"] = "paper"
+    book["label"] = "Paper / simulated fills — not live Ourbit PnL"
+    return book
 
 
 _LIVE_CACHE_TTL_SEC = 45.0
@@ -1139,6 +1165,26 @@ async def _performance_snapshot(
     )
 
 
+def _bound_performance_snap(snap: dict[str, Any]) -> dict[str, Any]:
+    trades = snap.get("trades") or []
+    snap["trades"] = trades[-200:]
+    curve = (snap.get("overview") or {}).get("equityCurve") or []
+    if len(curve) > 500:
+        snap["overview"] = {**snap["overview"], "equityCurve": curve[:: max(1, len(curve) // 400)][-400:]}
+    return snap
+
+
+async def _performance_response(request: Request, source: str, refresh: bool) -> dict[str, Any]:
+    persist = getattr(request.app.state, "persist", None)
+    if persist:
+        await persist.hydrate_store()
+    if source == "paper":
+        marks = _last_marks()
+        on_price(STORE.paper, marks, signals=STORE.signals)
+    snap = await _performance_snapshot(request, source=source, refresh=refresh)
+    return _bound_performance_snap(snap)
+
+
 @router.get("/performance")
 async def trader_performance(
     request: Request,
@@ -1146,21 +1192,31 @@ async def trader_performance(
     refresh: bool = Query(False),
     _: str = Depends(require_user),
 ):
-    """Trader performance snapshot. source=paper (simulated) or live (Ourbit history_positions, read-only)."""
-    persist = getattr(request.app.state, "persist", None)
-    if persist:
-        await persist.hydrate_store()
-    if source == "paper":
-        marks = {r["symbol"]: r["last"] for r in STORE.intel if r.get("symbol")}
-        on_price(STORE.paper, marks, signals=STORE.signals)
-    snap = await _performance_snapshot(request, source=source, refresh=refresh)
-    # Keep response payload bounded for overview clients
-    trades = snap.get("trades") or []
-    snap["trades"] = trades[-200:]
-    curve = (snap.get("overview") or {}).get("equityCurve") or []
-    if len(curve) > 500:
-        snap["overview"] = {**snap["overview"], "equityCurve": curve[:: max(1, len(curve) // 400)][-400:]}
-    return snap
+    """Trader performance snapshot. source=paper (simulated) or live (Ourbit history_positions, read-only).
+
+    One source per response — never a blend. Prefer /performance/live or /performance/paper.
+    """
+    return await _performance_response(request, source, refresh)
+
+
+@router.get("/performance/live")
+async def trader_performance_live(
+    request: Request,
+    refresh: bool = Query(False),
+    _: str = Depends(require_user),
+):
+    """Live Ourbit account snapshot only. Does not read STORE.paper."""
+    return await _performance_response(request, "live", refresh)
+
+
+@router.get("/performance/paper")
+async def trader_performance_paper(
+    request: Request,
+    refresh: bool = Query(False),
+    _: str = Depends(require_user),
+):
+    """Standing paper-simulation book only. Does not include live Ourbit history."""
+    return await _performance_response(request, "paper", refresh)
 
 
 @router.get("/performance/overview")
@@ -1219,7 +1275,11 @@ async def trader_performance_rr(
     persist = getattr(request.app.state, "persist", None)
     if persist:
         await persist.hydrate_store()
-    return (await _performance_snapshot(request, source=source, refresh=refresh)).get("riskReward")
+    snap = await _performance_snapshot(request, source=source, refresh=refresh)
+    body = dict(snap.get("riskReward") or {})
+    body["source"] = snap.get("source")
+    body["label"] = snap.get("label")
+    return body
 
 
 @router.get("/performance/behavior")
@@ -1232,7 +1292,11 @@ async def trader_performance_behavior(
     persist = getattr(request.app.state, "persist", None)
     if persist:
         await persist.hydrate_store()
-    return (await _performance_snapshot(request, source=source, refresh=refresh)).get("behavior")
+    snap = await _performance_snapshot(request, source=source, refresh=refresh)
+    body = dict(snap.get("behavior") or {})
+    body["source"] = snap.get("source")
+    body["label"] = snap.get("label")
+    return body
 
 
 @router.get("/performance/alerts")
@@ -1390,4 +1454,14 @@ async def compare(_: str = Depends(require_user)):
             }
         )
     paper = STORE.paper
-    return {"backtests": items, "paper": {"equity": paper.get("equity"), "drawdown": paper.get("drawdown"), "closed": len(paper.get("closed") or [])}}
+    return {
+        "backtests": items,
+        "paper": {
+            "source": "paper",
+            "label": "Standing paper simulation — not live Ourbit, not a backtest run",
+            "equity": paper.get("equity"),
+            "drawdown": paper.get("drawdown"),
+            "closed": len(paper.get("closed") or []),
+        },
+        "note": "Independent series. No combined PnL, win rate, or equity across paper, backtests, and live.",
+    }

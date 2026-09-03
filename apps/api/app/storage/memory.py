@@ -69,6 +69,9 @@ class MemoryStore:
         self.flow_funding_prev: dict[str, float] = {}
         self.online_overlay: dict[str, Any] = {}
         self.vol_expansion: dict[str, dict[str, dict[str, Any]]] = {}
+        # Lightweight full-universe scan tier (sortable columns only) — see
+        # app.storage.persist._vol_expansion_payload / app.trading.vol_expansion.rank._universe.
+        self.vol_expansion_scan: dict[str, dict[str, dict[str, Any]]] = {}
         self.vol_exp_oi_prev: dict[str, float] = {}
         self.vol_exp_oi_hist: dict[str, list[dict[str, Any]]] = {}
         self.vol_exp_timeline: dict[str, dict[str, list[dict[str, Any]]]] = {}

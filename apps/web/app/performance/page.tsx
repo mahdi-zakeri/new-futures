@@ -12,6 +12,7 @@ import { EquityCurve, type EquityPoint } from "@/lib/ui/EquityCurve";
 import { InsightCard } from "@/lib/ui/InsightCard";
 import { MetricCard } from "@/lib/ui/MetricCard";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/lib/ui/States";
+import { SourceBanner, sourceLabel } from "@/lib/ui/SourceBanner";
 import { TradeDetail, type TradeView } from "@/lib/ui/TradeDetail";
 
 type Overview = {
@@ -85,8 +86,9 @@ export default function PerformancePage() {
     let cancelled = false;
     const load = (refresh = false) => {
       setLoading(true);
-      const q = new URLSearchParams({ source, ...(refresh ? { refresh: "true" } : {}) });
-      api<Record<string, unknown>>(`/api/v1/trading/performance?${q}`)
+      const q = new URLSearchParams(refresh ? { refresh: "true" } : {});
+      const qs = q.toString();
+      api<Record<string, unknown>>(`/api/v1/trading/performance/${source}${qs ? `?${qs}` : ""}`)
         .then((r) => {
           if (cancelled) return;
           setSnap(r);
@@ -173,30 +175,46 @@ export default function PerformancePage() {
     setTab("trades");
   }
 
+  const srcTitle = source === "live" ? "Live account performance" : "Paper performance";
+  const srcChip = sourceLabel(source);
+
   return (
     <main>
       <div className="page-head">
-        <h1>Performance</h1>
+        <h1>{srcTitle}</h1>
         <p className="page-kicker">
           {(snap?.label as string) || "Closed-trade analytics"} · confidence {dq?.confidence || "—"}
-          {dq?.closedCount != null ? ` · ${dq.closedCount} closed` : ""} · {source === "live" ? "read-only history" : "paper book"}
+          {dq?.closedCount != null ? ` · ${dq.closedCount} closed` : ""}
         </p>
       </div>
 
-      <div className="toolbar">
-        <button type="button" className={source === "live" ? "primary" : ""} onClick={() => setSource("live")}>
-          Live account
+      <div className="toolbar" role="tablist" aria-label="Data source">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={source === "live"}
+          aria-pressed={source === "live"}
+          className={source === "live" ? "primary" : ""}
+          onClick={() => setSource("live")}
+        >
+          LIVE ACCOUNT
         </button>
-        <button type="button" className={source === "paper" ? "primary" : ""} onClick={() => setSource("paper")}>
-          Paper
+        <button
+          type="button"
+          role="tab"
+          aria-selected={source === "paper"}
+          aria-pressed={source === "paper"}
+          className={source === "paper" ? "primary" : ""}
+          onClick={() => setSource("paper")}
+        >
+          PAPER SIMULATION
         </button>
         <button
           type="button"
           disabled={loading}
           onClick={() => {
             setLoading(true);
-            const q = new URLSearchParams({ source, refresh: "true" });
-            api<Record<string, unknown>>(`/api/v1/trading/performance?${q}`)
+            api<Record<string, unknown>>(`/api/v1/trading/performance/${source}?refresh=true`)
               .then((r) => {
                 setSnap(r);
                 setErr("");
@@ -207,10 +225,9 @@ export default function PerformancePage() {
         >
           {loading ? "Syncing…" : "Refresh"}
         </button>
-        <span className="page-kicker">
-          {loading ? "Updating…" : source === "live" ? "Live history · read-only" : "Paper book"}
-        </span>
       </div>
+
+      <SourceBanner source={source} />
 
       {err ? (
         <ErrorState>
@@ -245,18 +262,18 @@ export default function PerformancePage() {
               <div className="kpis kpis6">
                 <MetricCard
                   primary
-                  label="Net PnL"
+                  label={`${srcChip} · Net PnL`}
                   value={fmtMoney(ov.netPnl)}
                   tone={signedClass(ov.netPnl)}
                   context={`n=${ov.sampleSize ?? 0} closed`}
                   title={ov.formulas?.netPnl}
                 />
-                <MetricCard label="ROI" value={fmtPctSigned(ov.roi)} tone={signedClass(ov.roi)} title="netPnl / initialCapital" />
-                <MetricCard label="Win rate" value={fmtPct(ov.winRate)} title={ov.formulas?.winRate} />
-                <MetricCard label="Profit factor" value={fmtNum(ov.profitFactor)} title={ov.formulas?.profitFactor} />
-                <MetricCard label="Expectancy" value={fmtMoney(ov.expectancy)} tone={signedClass(ov.expectancy)} title={ov.formulas?.expectancy} />
+                <MetricCard label={`${srcChip} · ROI`} value={fmtPctSigned(ov.roi)} tone={signedClass(ov.roi)} title="netPnl / initialCapital" />
+                <MetricCard label={`${srcChip} · Win rate`} value={fmtPct(ov.winRate)} title={ov.formulas?.winRate} />
+                <MetricCard label={`${srcChip} · Profit factor`} value={fmtNum(ov.profitFactor)} title={ov.formulas?.profitFactor} />
+                <MetricCard label={`${srcChip} · Expectancy`} value={fmtMoney(ov.expectancy)} tone={signedClass(ov.expectancy)} title={ov.formulas?.expectancy} />
                 <MetricCard
-                  label="Max drawdown"
+                  label={`${srcChip} · Max drawdown`}
                   value={fmtPct(ov.drawdown?.maxDrawdown)}
                   tone={(ov.drawdown?.maxDrawdown || 0) > 0.1 ? "down" : ""}
                   title={ov.formulas?.drawdown}
@@ -264,25 +281,25 @@ export default function PerformancePage() {
               </div>
 
               <section className="card" style={{ marginBottom: 12 }}>
-                <h2>Risk now</h2>
+                <h2>{srcChip} · Risk now</h2>
                 <div className="kpis kpis6" style={{ marginBottom: 0 }}>
                   <MetricCard
-                    label="Current DD"
+                    label={`${srcChip} · Current DD`}
                     value={fmtPct(ov.drawdown?.currentDrawdown ?? openBook.drawdown)}
                     tone={(ov.drawdown?.currentDrawdown || 0) > 0.05 ? "warn" : ""}
                     context={cfg.maxDrawdown != null ? `limit ${fmtPct(cfg.maxDrawdown)}` : undefined}
                   />
-                  <MetricCard label="Equity" value={fmtUsd(openBook.equity ?? ov.finalEquity)} context={cfg.initialCapital != null ? `capital ${fmtUsd(cfg.initialCapital)}` : undefined} />
-                  <MetricCard label="Open positions" value={openBook.openCount == null ? "—" : String(openBook.openCount)} />
-                  <MetricCard label="Exposure" value={openBook.exposure == null ? "—" : fmtPct(openBook.exposure)} context="of equity" />
-                  <MetricCard label="Fees (closed)" value={fmtMoney(ov.fees)} />
-                  <MetricCard label="Lose streak" value={String(ov.streaks?.maxLosingStreak ?? "—")} />
+                  <MetricCard label={`${srcChip} · Equity`} value={fmtUsd(openBook.equity ?? ov.finalEquity)} context={cfg.initialCapital != null ? `capital ${fmtUsd(cfg.initialCapital)}` : undefined} />
+                  <MetricCard label={`${srcChip} · Open positions`} value={openBook.openCount == null ? "—" : String(openBook.openCount)} />
+                  <MetricCard label={`${srcChip} · Exposure`} value={openBook.exposure == null ? "—" : fmtPct(openBook.exposure)} context="of equity" />
+                  <MetricCard label={`${srcChip} · Fees (closed)`} value={fmtMoney(ov.fees)} />
+                  <MetricCard label={`${srcChip} · Lose streak`} value={String(ov.streaks?.maxLosingStreak ?? "—")} />
                 </div>
               </section>
 
               <div className="grid2" style={{ marginBottom: 12 }}>
                 <section className="card">
-                  <h2>Equity curve</h2>
+                  <h2>{srcChip} · Equity curve</h2>
                   <EquityCurve
                     curve={
                       curve.length
@@ -296,7 +313,7 @@ export default function PerformancePage() {
                   </p>
                 </section>
                 <section className="card">
-                  <h2>Drawdown</h2>
+                  <h2>{srcChip} · Drawdown</h2>
                   <DrawdownCurve curve={curve} />
                   <div className="qa" style={{ marginTop: 10 }}>
                     <div>
@@ -317,7 +334,7 @@ export default function PerformancePage() {
 
               <div className="grid2">
                 <section className="card">
-                  <h2>Alerts</h2>
+                  <h2>{srcChip} · Alerts</h2>
                   {alerts.length === 0 ? <EmptyState>No active risk warnings.</EmptyState> : null}
                   {alerts.slice(0, 4).map((a) => (
                     <AlertRow
@@ -333,7 +350,7 @@ export default function PerformancePage() {
                   ))}
                 </section>
                 <section className="card">
-                  <h2>Insights</h2>
+                  <h2>{srcChip} · Insights</h2>
                   {insights.length === 0 ? <EmptyState>No insights yet.</EmptyState> : null}
                   {insights.slice(0, 4).map((ins, i) => (
                     <InsightCard
@@ -352,7 +369,7 @@ export default function PerformancePage() {
 
           {tab === "alerts" ? (
             <section className="card">
-              <h2>Risk warnings</h2>
+              <h2>{srcChip} · Risk warnings</h2>
               {alerts.length === 0 ? <EmptyState>No active alerts.</EmptyState> : null}
               {alerts.map((a) => (
                 <AlertRow
@@ -372,7 +389,7 @@ export default function PerformancePage() {
           {tab === "pnl" ? (
             <div className="grid2">
               <section className="card">
-                <h2>PnL summary</h2>
+                <h2>{srcChip} · PnL summary</h2>
                 <div className="qa">
                   <div>
                     <b>Gross</b>
@@ -401,7 +418,7 @@ export default function PerformancePage() {
                 </div>
               </section>
               <section className="card">
-                <h2>Long vs short</h2>
+                <h2>{srcChip} · Long vs short</h2>
                 <table>
                   <thead>
                     <tr>
@@ -430,7 +447,7 @@ export default function PerformancePage() {
                 <p className="page-kicker">Click a row to filter trades. * below min sample.</p>
               </section>
               <AnalyticBars
-                title="PnL by symbol"
+                title={`${srcChip} · PnL by symbol`}
                 mode="signed"
                 items={bySymbol.slice(0, 12).map((b) => ({
                   id: b.key,
@@ -446,16 +463,16 @@ export default function PerformancePage() {
           {tab === "rr" ? (
             <>
               <div className="kpis kpis6">
-                <MetricCard label="Avg planned R:R" value={fmtNum(rr?.averagePlannedRr as number | null)} />
-                <MetricCard label="Avg realized R" value={fmtR(rr?.averageRealizedR as number | null)} />
-                <MetricCard label="Expectancy R" value={fmtNum(ov.expectancyR, 3)} />
-                <MetricCard label="Win rate" value={fmtPct(ov.winRate)} />
-                <MetricCard label="Profit factor" value={fmtNum(ov.profitFactor)} />
-                <MetricCard label="Min R:R (config)" value={fmtNum(cfg.minRiskReward)} />
+                <MetricCard label={`${srcChip} · Avg planned R:R`} value={fmtNum(rr?.averagePlannedRr as number | null)} />
+                <MetricCard label={`${srcChip} · Avg realized R`} value={fmtR(rr?.averageRealizedR as number | null)} />
+                <MetricCard label={`${srcChip} · Expectancy R`} value={fmtNum(ov.expectancyR, 3)} />
+                <MetricCard label={`${srcChip} · Win rate`} value={fmtPct(ov.winRate)} />
+                <MetricCard label={`${srcChip} · Profit factor`} value={fmtNum(ov.profitFactor)} />
+                <MetricCard label={`${srcChip} · Min R:R (config)`} value={fmtNum(cfg.minRiskReward)} />
               </div>
             <div className="grid2">
               <section className="card">
-                <h2>Risk / reward detail</h2>
+                <h2>{srcChip} · Risk / reward detail</h2>
                 <div className="qa">
                   <div>
                     <b>Avg planned R:R</b>
@@ -492,7 +509,7 @@ export default function PerformancePage() {
                 </div>
               </section>
               <AnalyticBars
-                title="Expectancy by planned R:R bucket"
+                title={`${srcChip} · Expectancy by planned R:R bucket`}
                 mode="signed"
                 items={((rr?.byPlannedRrBucket as { bucket: string; expectancy: number | null; sampleSize: number }[]) || []).map(
                   (b) => ({
@@ -507,7 +524,7 @@ export default function PerformancePage() {
 
           {tab === "behavior" ? (
             <section className="card">
-              <h2>Behavioral analytics</h2>
+              <h2>{srcChip} · Behavioral analytics</h2>
               <p className="page-kicker">Neutral heuristics — not psychological diagnoses.</p>
               {(behavior?.patterns || []).length === 0 ? <EmptyState>No patterns flagged.</EmptyState> : null}
               {(behavior?.patterns || []).map((p, i) => (
@@ -526,7 +543,7 @@ export default function PerformancePage() {
           {tab === "symbols" ? (
             <div className="grid2">
               <section className="card table-scroll">
-                <h2>By symbol</h2>
+                <h2>{srcChip} · By symbol</h2>
                 <table>
                   <thead>
                     <tr>
@@ -561,7 +578,7 @@ export default function PerformancePage() {
                 <p className="page-kicker">Click a symbol to filter the trade table.</p>
               </section>
               <section className="card">
-                <h2>By strategy</h2>
+                <h2>{srcChip} · By strategy</h2>
                 {byStrategy.length === 0 ? <EmptyState>No strategy tags on closed trades.</EmptyState> : null}
                 <AnalyticBars
                   mode="signed"
@@ -575,7 +592,7 @@ export default function PerformancePage() {
           {tab === "scorecard" ? (
             <section className="card">
               <h2>
-                Scorecard · {fmtScore(scorecard?.overall)}/100
+                {srcChip} · Scorecard · {fmtScore(scorecard?.overall)}/100
               </h2>
               <p className="page-kicker">
                 Strongest: {scorecard?.strongest} · Weakest: {scorecard?.weakest}. Explainable categories — not an opaque AI score.
@@ -595,7 +612,7 @@ export default function PerformancePage() {
           {tab === "trades" ? (
             <div className="grid2">
               <section className="card table-scroll" style={{ maxHeight: "70vh" }}>
-                <h2>Trade explorer</h2>
+                <h2>Trade explorer · {srcChip}</h2>
                 <div className="toolbar">
                   {symbolFilter ? (
                     <button type="button" className="filter-chip-on" onClick={() => setSymbolFilter(null)}>
@@ -699,7 +716,7 @@ export default function PerformancePage() {
 
           {tab === "improve" ? (
             <section className="card">
-              <h2>Improvement opportunities</h2>
+              <h2>{srcChip} · Improvement opportunities</h2>
               {insights.length === 0 ? <EmptyState>No insights yet.</EmptyState> : null}
               {insights.map((ins, i) => (
                 <InsightCard

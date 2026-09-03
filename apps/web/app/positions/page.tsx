@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/lib/ui/States";
 import { PayloadTable } from "@/lib/ui/PayloadTable";
+import { SourceBanner } from "@/lib/ui/SourceBanner";
 
 type RiskTrade = {
   id?: string;
@@ -45,7 +46,7 @@ function CapitalAtRiskSection({ risk }: { risk: RiskAnalysis | undefined }) {
   if (!risk.available) {
     return (
       <section className="card" style={{ marginTop: "var(--space-16)" }}>
-        <h2>Capital at risk (live account)</h2>
+        <h2>Capital at risk (LIVE ACCOUNT)</h2>
         <p style={{ color: "var(--muted)" }}>Unavailable right now{risk.reason ? ` (${risk.reason})` : ""}.</p>
       </section>
     );
@@ -54,7 +55,7 @@ function CapitalAtRiskSection({ risk }: { risk: RiskAnalysis | undefined }) {
   const s = risk.summary;
   return (
     <section className="card" style={{ marginTop: "var(--space-16)" }}>
-      <h2>Capital at risk (live account)</h2>
+      <h2>Capital at risk (LIVE ACCOUNT)</h2>
       <p style={{ color: "var(--muted)", fontSize: 12 }}>
         % of account equity actually exposed on each real closed trade — from the real stop-loss when retrievable, otherwise the full position
         notional as a conservative upper bound. Equity is backsolved from the current real balance (no historical equity endpoint exists), so this
@@ -120,19 +121,20 @@ export default function PositionsPage() {
   return (
     <main>
       <div className="page-head">
-        <h1>Positions</h1>
-        <p className="page-kicker">Read-only exchange snapshot. Secrets stay on the API. No order placement from this UI.</p>
+        <h1>Live account positions</h1>
+        <p className="page-kicker">Read-only Ourbit snapshot. Not the paper book. Secrets stay on the API. No order placement from this UI.</p>
       </div>
+      <SourceBanner source="live" />
       {err ? <ErrorState>{err}</ErrorState> : null}
       {!ready && !err ? <LoadingSkeleton /> : null}
       {data ? (
         <>
           <section className="card" style={{ marginBottom: 12 }}>
-            <h2>Open</h2>
+            <h2>LIVE ACCOUNT · Open</h2>
             <PayloadTable payload={data.open} empty="No open positions in this response." />
           </section>
           <section className="card">
-            <h2>History (page 1)</h2>
+            <h2>LIVE ACCOUNT · History (page 1)</h2>
             <PayloadTable payload={data.history} empty="No closed-position history in this response." />
           </section>
           <CapitalAtRiskSection risk={data.riskAnalysis as RiskAnalysis | undefined} />

@@ -230,6 +230,22 @@ def test_positions_endpoint_additive_and_read_only(monkeypatch):
 
     fake.open_positions = _open_positions
 
+    STORE.paper = {
+        "positions": [],
+        "closed": [
+            {
+                "id": "paper-only-injected",
+                "account": "paper",
+                "symbol": "DOGE_USDT",
+                "netPnl": 50_000.0,
+                "qty": 1000,
+                "entry": 0.1,
+                "exit": 0.2,
+            }
+        ],
+        "equity": 60_000.0,
+    }
+
     app.dependency_overrides[get_client] = lambda: fake
     try:
         with TestClient(app) as tc:
@@ -238,8 +254,16 @@ def test_positions_endpoint_additive_and_read_only(monkeypatch):
             body = r.json()
             assert body["open"] == {"data": []}
             assert "history" in body
+            assert body["source"] == "live"
             assert body["riskAnalysis"]["available"] is True
             assert "summary" in body["riskAnalysis"]
+            risk_ids = {t.get("id") for t in (body["riskAnalysis"].get("trades") or [])}
+            assert "paper-only-injected" not in risk_ids
+            for t in body["riskAnalysis"].get("trades") or []:
+                assert t.get("account") != "paper"
         assert set(fake.calls) == {"open_positions", "history_positions", "assets", "contract_detail"}
     finally:
+        from app.trading.paper import empty_book
+
+        STORE.paper = empty_book()
         app.dependency_overrides.pop(get_client, None)

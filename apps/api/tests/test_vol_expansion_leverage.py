@@ -261,6 +261,7 @@ async def test_leverage_ingest_failed_fetch_keeps_prior_and_scores():
             low=[99] * 40,
             close=c,
             vol=[1] * 40,
+            amount=[1] * 40,
             time=list(range(40)),
         ),
     }

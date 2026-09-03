@@ -121,6 +121,23 @@ def wick_pcts(o: float, h: float, low: float, c: float) -> tuple[float, float, f
     return body / rng, upper / rng, lower / rng
 
 
+def notional_series(kl: Klines) -> list[float] | None:
+    """USDT notional per bar (`kl.amount`), or None when the series is unusable.
+
+    Fail closed — never substitute `kl.vol` (contract count). Requires `amount` at
+    least as long as `close`, and a strictly positive last bar.
+    """
+    n = len(kl.close)
+    amt = kl.amount or []
+    if n == 0 or len(amt) < n:
+        return None
+    series = amt[-n:]
+    last = series[-1]
+    if last is None or float(last) <= 0:
+        return None
+    return [0.0 if x is None else float(x) for x in series]
+
+
 def compute_features(
     symbol: str,
     timeframe: str,
@@ -180,23 +197,30 @@ def compute_features(
     add("volatility_percentile", pct[-1] if pct else 50.0)
     add("volatility_ratio", ratio)
 
-    vsma = sma(v, 20)
-    vema = ema(v, 20)[-1] if v else 0.0
-    rel = (v[-1] / vsma) if vsma > 0 else 1.0
-    add("volume_sma", vsma)
-    add("volume_ema", vema)
-    add("relative_volume", rel)
-    add("volume_ratio", rel)
-    add("volume_change", (v[-1] / v[-2] - 1.0) if n > 1 and v[-2] else 0.0)
-    add("volume_acceleration", (v[-1] - 2 * v[-2] + v[-3]) if n > 3 else 0.0)
-    add("volume_rel_prev", (v[-2] / vsma) if n > 1 and vsma > 0 else rel)
-    vp = percentile_ranks(v[-60:] if n >= 10 else v)
-    add("volume_percentile", vp[-1] if vp else 50.0)
-    vz = 0.0
-    if n >= 20:
-        m, s = mean(v[-20:]), stdev(v[-20:])
-        vz = (v[-1] - m) / s if s > 1e-12 else 0.0
-    add("volume_zscore", vz)
+    # Volume ratios/classes are USDT notional (`kl.amount`), not contract count (`kl.vol`).
+    # `v` (contracts) stays only for volume_to_liquidity vs order-book qty. Never fall back
+    # from missing/zero amount to vol — fail closed so callers see UNAVAILABLE, not a proxy.
+    amt = notional_series(kl)
+    rel: float | None = None
+    if amt is not None:
+        na = len(amt)
+        vsma = sma(amt, 20)
+        vema = ema(amt, 20)[-1] if amt else 0.0
+        rel = (amt[-1] / vsma) if vsma > 0 else 1.0
+        add("volume_sma", vsma)
+        add("volume_ema", vema)
+        add("relative_volume", rel)
+        add("volume_ratio", rel)
+        add("volume_change", (amt[-1] / amt[-2] - 1.0) if na > 1 and amt[-2] else 0.0)
+        add("volume_acceleration", (amt[-1] - 2 * amt[-2] + amt[-3]) if na > 3 else 0.0)
+        add("volume_rel_prev", (amt[-2] / vsma) if na > 1 and vsma > 0 else rel)
+        vp = percentile_ranks(amt[-60:] if na >= 10 else amt)
+        add("volume_percentile", vp[-1] if vp else 50.0)
+        vz = 0.0
+        if na >= 20:
+            m, s = mean(amt[-20:]), stdev(amt[-20:])
+            vz = (amt[-1] - m) / s if s > 1e-12 else 0.0
+        add("volume_zscore", vz)
 
     rsi_now = rsi(c)
     add("RSI", rsi_now)
@@ -229,8 +253,9 @@ def compute_features(
     closed_dn = n >= 2 and c[-1] < o[-1]
     add("breakout_level", hh)
     add("breakdown_level", ll)
-    add("breakout_up", 1.0 if last > hh and rel >= 1.5 and closed_up else 0.0)
-    add("breakdown", 1.0 if last < ll and rel >= 1.5 and closed_dn else 0.0)
+    rel_ok = rel is not None and rel >= 1.5
+    add("breakout_up", 1.0 if last > hh and rel_ok and closed_up else 0.0)
+    add("breakdown", 1.0 if last < ll and rel_ok and closed_dn else 0.0)
 
     # Closed-bar extremes excluding the current bar, so a strategy can pick its lookback.
     for span in RANGE_LOOKBACKS:
@@ -270,10 +295,23 @@ def compute_features(
     add("funding_extreme", 1.0 if abs(funding) >= 0.0015 else 0.0)
 
     values = {f.name: f.value for f in records}
+    if rel is None:
+        for key in (
+            "volume_sma",
+            "volume_ema",
+            "relative_volume",
+            "volume_ratio",
+            "volume_change",
+            "volume_acceleration",
+            "volume_rel_prev",
+            "volume_percentile",
+            "volume_zscore",
+        ):
+            values.setdefault(key, None)
     values.update(
         {
             "volatility_class": classify_vol(ratio),
-            "volume_class": classify_volume(rel, volume_rules),
+            "volume_class": classify_volume(rel, volume_rules) if rel is not None else None,
             "funding_class": classify_funding(funding),
             "flow_class": classify_flow(imb),
             "liquidity_class": classify_liquidity(spread_pct, tot),

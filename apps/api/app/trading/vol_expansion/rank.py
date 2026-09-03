@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from app.trading.vol_expansion.schema import PRIMARY_TFS
 
@@ -34,18 +34,46 @@ def _mtf(row: dict[str, Any], tf: str, field: str) -> float | None:
         return None
 
 
+# Flattened key -> (mtfChanges timeframe, field) source for detailed rows.
+_FLATTEN_SOURCE = {
+    "change5m": ("5m", "signedChange"),
+    "change15m": ("15m", "signedChange"),
+    "change1h": ("1h", "signedChange"),
+    "change4h": ("4h", "signedChange"),
+    "change12h": ("12h", "signedChange"),
+    "change24hMtf": ("24h", "signedChange"),
+    "avgAbs5m": ("5m", "avgAbsoluteChange"),
+    "avgAbs1h": ("1h", "avgAbsoluteChange"),
+}
+
+
 def flatten(row: dict[str, Any]) -> dict[str, Any]:
-    return {
-        **row,
-        "change5m": _mtf(row, "5m", "signedChange"),
-        "change15m": _mtf(row, "15m", "signedChange"),
-        "change1h": _mtf(row, "1h", "signedChange"),
-        "change4h": _mtf(row, "4h", "signedChange"),
-        "change12h": _mtf(row, "12h", "signedChange"),
-        "change24hMtf": _mtf(row, "24h", "signedChange"),
-        "avgAbs5m": _mtf(row, "5m", "avgAbsoluteChange"),
-        "avgAbs1h": _mtf(row, "1h", "avgAbsoluteChange"),
-    }
+    """Derive per-timeframe change fields from mtfChanges.
+
+    Skip-if-present: the lean full-universe scan tier (see persist._vol_expansion_payload)
+    already carries these fields pre-flattened and has no mtfChanges to derive from — passing
+    it through here must not clobber them with None.
+    """
+    out = dict(row)
+    for key, (tf, field) in _FLATTEN_SOURCE.items():
+        if out.get(key) is None:
+            out[key] = _mtf(row, tf, field)
+    return out
+
+
+def _universe(store: Any) -> list[tuple[str, dict[str, Any]]]:
+    """Full scan universe: the detailed top-N board plus the lightweight full-coverage scan
+    tier for everything the detailed board's Redis trim leaves out (see persist.py). Prefers
+    the detailed row when a symbol has both, so existing detailed-tier consumers of rank_board
+    output see no change. Falls back cleanly to detailed-only if the scan tier is absent
+    (older cached payload, or a process that hasn't hydrated it yet)."""
+    detailed = store.vol_expansion or {}
+    scan = getattr(store, "vol_expansion_scan", None) or {}
+    if not scan:
+        return list(detailed.items())
+    out = list(detailed.items())
+    out.extend((sym, per) for sym, per in scan.items() if sym not in detailed)
+    return out
 
 
 def rank_board(
@@ -53,6 +81,7 @@ def rank_board(
     *,
     timeframe: str = "15m",
     sort: str = "signalScore",
+    dir: Literal["asc", "desc"] = "desc",
     min_score: float | None = None,
     min_vol_ratio: float | None = None,
     min_volume_ratio: float | None = None,
@@ -64,7 +93,7 @@ def rank_board(
 ) -> list[dict[str, Any]]:
     tf = timeframe if timeframe in PRIMARY_TFS or timeframe in ("5m", "15m", "1h", "4h", "24h") else "15m"
     rows: list[dict[str, Any]] = []
-    for sym, per in (store.vol_expansion or {}).items():
+    for sym, per in _universe(store):
         row = per.get(tf) or per.get("15m")
         if not row:
             continue
@@ -93,7 +122,7 @@ def rank_board(
             return float(r.get("volatilityAcceleration") or 0)
         return float(r.get(key) or 0)
 
-    rows.sort(key=sort_val, reverse=True)
+    rows.sort(key=sort_val, reverse=(dir != "asc"))
     for i, r in enumerate(rows[:limit], 1):
         r["rank"] = i
     return rows[:limit]

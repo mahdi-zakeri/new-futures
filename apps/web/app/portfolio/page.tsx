@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { fmtLeverage, fmtMoney, fmtPct, fmtPrice, fmtQty, fmtR, fmtUsd, signedClass } from "@/lib/format";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/lib/ui/States";
 import { MetricCard } from "@/lib/ui/MetricCard";
+import { SourceBanner } from "@/lib/ui/SourceBanner";
 
 type Pos = {
   id?: string;
@@ -52,22 +53,23 @@ export default function PortfolioPage() {
       <div className="page-head">
         <h1>Paper portfolio</h1>
         <p className="page-kicker">
-          Simulated fills only. Ourbit private order paths stay denied.{" "}
+          Standing paper-trading simulation. Not live Ourbit PnL and not a backtest run.{" "}
           <Link href="/performance">Trader performance →</Link>
         </p>
       </div>
+      <SourceBanner source="paper" />
       {err ? <ErrorState>{err}</ErrorState> : null}
       {!book && !err ? <LoadingSkeleton /> : null}
       {book ? (
         <>
           <div className="kpis">
-            <MetricCard primary label="Equity" value={fmtUsd(Number(book.equity))} />
-            <MetricCard label="Balance" value={fmtUsd(Number(book.balance))} />
-            <MetricCard label="Drawdown" value={fmtPct(Number(book.drawdown))} tone={Number(book.drawdown) > 0.05 ? "warn" : ""} />
-            <MetricCard label="Open" value={String(book.openCount ?? open.length)} />
+            <MetricCard primary label="PAPER equity" value={fmtUsd(Number(book.equity))} />
+            <MetricCard label="PAPER balance" value={fmtUsd(Number(book.balance))} />
+            <MetricCard label="PAPER drawdown" value={fmtPct(Number(book.drawdown))} tone={Number(book.drawdown) > 0.05 ? "warn" : ""} />
+            <MetricCard label="PAPER open" value={String(book.openCount ?? open.length)} />
           </div>
           <section className="card table-scroll" style={{ marginBottom: 12 }}>
-            <h2>Open</h2>
+            <h2>PAPER SIMULATION · Open</h2>
             {open.length === 0 ? <EmptyState>No open paper positions.</EmptyState> : null}
             {open.length ? (
               <table>
@@ -105,7 +107,7 @@ export default function PortfolioPage() {
             ) : null}
           </section>
           <section className="card table-scroll" style={{ marginBottom: 12 }}>
-            <h2>Closed</h2>
+            <h2>PAPER SIMULATION · Closed</h2>
             {closed.length === 0 ? <EmptyState>No closed paper trades yet.</EmptyState> : null}
             {closed.length ? (
               <table>
@@ -138,19 +140,61 @@ export default function PortfolioPage() {
               </table>
             ) : null}
           </section>
-          <section className="card">
-            <h2>Vs recent backtests</h2>
-            {cmp && Object.keys(cmp).length ? (
-              <div className="qa">
-                {Object.entries(cmp)
-                  .filter(([, v]) => v == null || ["string", "number", "boolean"].includes(typeof v))
-                  .slice(0, 16)
-                  .map(([k, v]) => (
-                    <div key={k}>
-                      <b>{k}</b>
-                      <span>{v == null ? "—" : String(v)}</span>
+          <section className="card" style={{ marginBottom: 12 }}>
+            <h2>PAPER SIMULATION · vs BACKTEST runs</h2>
+            <p className="page-kicker" style={{ marginBottom: 12 }}>
+              Two independent series. Neither is live Ourbit. No combined PnL.
+            </p>
+            {cmp ? (
+              <div className="grid2">
+                <div>
+                  <h3 style={{ margin: "0 0 var(--space-7)", fontSize: 12, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--muted)" }}>
+                    PAPER SIMULATION book
+                  </h3>
+                  <div className="qa">
+                    <div>
+                      <b>PAPER equity</b>
+                      <span>{fmtUsd(Number((cmp.paper as Record<string, unknown> | undefined)?.equity))}</span>
                     </div>
-                  ))}
+                    <div>
+                      <b>PAPER drawdown</b>
+                      <span>{fmtPct(Number((cmp.paper as Record<string, unknown> | undefined)?.drawdown))}</span>
+                    </div>
+                    <div>
+                      <b>PAPER closed trades</b>
+                      <span>{String((cmp.paper as Record<string, unknown> | undefined)?.closed ?? "—")}</span>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <h3 style={{ margin: "0 0 var(--space-7)", fontSize: 12, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--muted)" }}>
+                    BACKTEST runs (historical)
+                  </h3>
+                  {Array.isArray(cmp.backtests) && (cmp.backtests as unknown[]).length ? (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Strategy</th>
+                          <th>Symbol</th>
+                          <th className="num">Return</th>
+                          <th className="num">Win rate</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(cmp.backtests as { strategyId?: string; symbol?: string; total_return?: number; win_rate?: number }[]).map((b, i) => (
+                          <tr key={String(b.strategyId || i)}>
+                            <td>{b.strategyId || "—"}</td>
+                            <td className="sym">{b.symbol || "—"}</td>
+                            <td className={`num ${signedClass(b.total_return)}`}>{fmtPct(b.total_return)}</td>
+                            <td className="num">{fmtPct(b.win_rate)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <EmptyState>No recent backtest runs.</EmptyState>
+                  )}
+                </div>
               </div>
             ) : (
               <EmptyState>No comparison payload.</EmptyState>

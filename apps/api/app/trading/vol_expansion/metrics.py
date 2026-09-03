@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from app.analytics.engine import Klines, mean, stdev
+from app.analytics.engine import Klines, mean
 
 EPS = 1e-12
 
@@ -174,25 +174,6 @@ def acceleration_ladder(
         "composite": composite,
         "rungRatios": rung_ratios,
         "baselineRung": baseline_key,
-    }
-
-
-def volume_stats(kl: Klines, lookback: int = 20) -> dict[str, Any]:
-    v = [float(x) for x in (kl.vol or []) if x is not None]
-    if len(v) < lookback + 1:
-        return {"status": "UNAVAILABLE", "volume": None, "avg": None, "ratio": None, "zscore": None}
-    cur = v[-1]
-    prior = v[-(lookback + 1) : -1]
-    avg = mean(prior)
-    s = stdev(prior)
-    ratio = cur / avg if avg > EPS else None
-    z = (cur - avg) / s if s > EPS else None
-    return {
-        "status": "AVAILABLE" if ratio is not None else "UNAVAILABLE",
-        "volume": cur,
-        "avg": avg,
-        "ratio": ratio,
-        "zscore": z,
     }
 
 

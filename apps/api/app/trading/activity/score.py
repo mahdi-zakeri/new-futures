@@ -6,7 +6,7 @@ import math
 from datetime import datetime, timezone
 from typing import Any
 
-from app.analytics.engine import Klines, clip, mean, stdev, tanh01
+from app.analytics.engine import Klines, clip, tanh01
 from app.trading.activity.schema import (
     AVAILABLE,
     FUTURES_KEYS,
@@ -73,7 +73,7 @@ def score_timeframe(
     if n < MIN_BARS or not kl.open:
         return None
     w = normalize_weights(weights)
-    o, h, low, c, v = kl.open, kl.high, kl.low, kl.close, kl.vol
+    o, h, low, c = kl.open, kl.high, kl.low, kl.close
     last_o, last_c = float(o[-1] or 0), float(c[-1] or 0)
     if last_o <= 0 or last_c <= 0:
         return None
@@ -89,22 +89,21 @@ def score_timeframe(
     range_rel = _ratio_score(rng, _median(prior_rng), 0.8)
     range_abs = _abs_score(rng, 0.03)
 
-    vol_base = mean(v[-21:-1]) if n >= 22 and v else 0.0
-    if vol_base > 0 and v[-1] is not None:
-        rvol = float(v[-1]) / vol_base
-        rvol_c = component(status=AVAILABLE, raw=rvol, score=clip(100.0 * tanh01(rvol - 1.0, 1.5), 0, 100))
-        prior_v = v[-21:-1]
-        m, s = mean(prior_v), stdev(prior_v)
-        z = (float(v[-1]) - m) / s if s > 1e-12 else None
-        z_score = clip(50.0 + 12.5 * max(-4.0, min(4.0, z)), 0, 100) if z is not None else None
-    else:
-        rvol = None
-        rvol_c = component(status=UNAVAILABLE, raw=None)
-        z_score = None
-
     feat = compute_features(symbol, timeframe, kl, ts_ms, depth=depth)
     vals = feat.get("values") or {}
     regime_type = ema_trend(vals)  # TREND_UP | TREND_DOWN | RANGE — reuses values already computed above
+
+    # relative_volume/volume_zscore: read from compute_features() rather than a local manual
+    # SMA/z, so this matches the exact number strategy gates/replay/funnel already use — same
+    # precedent as volatility_ratio below (compute_features already falls back to a neutral
+    # 1.0/0.0 rather than None on <20 bars; no extra local gating layered on top here).
+    rvol = vals.get("relative_volume")
+    if rvol is None or rvol <= 0:
+        rvol_c = component(status=UNAVAILABLE, raw=rvol)
+    else:
+        rvol_c = component(status=AVAILABLE, raw=rvol, score=clip(100.0 * tanh01(rvol - 1.0, 1.5), 0, 100))
+    z_raw = vals.get("volume_zscore")
+    z_score = clip(50.0 + 12.5 * max(-4.0, min(4.0, z_raw)), 0, 100) if z_raw is not None else None
     vratio = vals.get("volatility_ratio")
     if vratio is None or float(vratio) <= 0:
         vol_c = component(status=UNAVAILABLE, raw=vratio)

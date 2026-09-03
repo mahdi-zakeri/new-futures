@@ -59,8 +59,52 @@ class Persistence:
         s = self.settings
         return max(50, s.redis_cache_max_signals), max(20, s.redis_cache_max_activity_symbols)
 
+    # Sortable-column subset for the full-universe scan tier — every field rank.SORT_KEYS or
+    # its filters read, plus enough identity/state fields for display. No mtfChanges/timeline/
+    # OI-history/scoreBreakdown/leverage detail: those stay in the detailed tier only.
+    _SCAN_FIELDS = (
+        "symbol",
+        "timeframe",
+        "timestamp",
+        "price",
+        "change24h",
+        "change5m",
+        "change15m",
+        "change1h",
+        "change4h",
+        "change24hMtf",
+        "avgAbs5m",
+        "avgAbs1h",
+        "volatilityRatio",
+        "volatilityAcceleration",
+        "directionalEfficiency",
+        "volumeRatio",
+        "oiChange",
+        "signalScore",
+        "signalState",
+        "direction",
+        "coverage",
+        "dataFreshness",
+    )
+
+    def _scan_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        from app.trading.vol_expansion.rank import flatten
+
+        flat = flatten(row)
+        return {k: flat.get(k) for k in self._SCAN_FIELDS}
+
     def _vol_expansion_payload(self, store: Any) -> dict[str, Any]:
-        """Trim vol-expansion blobs for Redis — keep highest-score symbols."""
+        """Split vol-expansion for Redis into two tiers so the API process (which only ever
+        sees what crosses this cache — see funnel/engine.py Stage 1) isn't limited to a
+        signalScore-biased subset when the user sorts/filters by a different column:
+
+        - volExpansion: existing detailed blob (mtfChanges, scoreBreakdown, leverage, ...),
+          trimmed to the highest-signalScore symbols as before — unchanged shape/semantics,
+          for symbol detail pages / heatmap / alerts which don't need full-universe coverage.
+        - volExpansionScan: NEW lightweight per-symbol record (see _SCAN_FIELDS) covering the
+          FULL universe, so rank_board() can sort/filter by any column over every symbol, not
+          just the detailed top-N. See app/trading/vol_expansion/rank.py::_universe().
+        """
         max_ve = max(20, self.settings.redis_cache_max_vol_expansion_symbols)
         ve = getattr(store, "vol_expansion", None) or {}
 
@@ -70,12 +114,14 @@ class Persistence:
             return float(row.get("signalScore") or 0)
 
         trimmed = dict(sorted(ve.items(), key=_score, reverse=True)[:max_ve])
+        scan = {sym: {tf: self._scan_row(row) for tf, row in per.items()} for sym, per in ve.items()}
         tl = getattr(store, "vol_exp_timeline", None) or {}
         trimmed_tl = {sym: tl[sym] for sym in trimmed if sym in tl}
         oi_hist = getattr(store, "vol_exp_oi_hist", None) or {}
         trimmed_hist = {sym: oi_hist[sym][-40:] for sym in trimmed if sym in oi_hist}
         return {
             "volExpansion": trimmed,
+            "volExpansionScan": scan,
             "volExpEvents": list(getattr(store, "vol_exp_events", None) or [])[:80],
             "volExpTimeline": trimmed_tl,
             "volExpOiPrev": {k: v for k, v in (getattr(store, "vol_exp_oi_prev", None) or {}).items() if k in trimmed},
@@ -88,6 +134,17 @@ class Persistence:
             if not hasattr(store, "vol_expansion"):
                 store.vol_expansion = {}
             store.vol_expansion.update(ve)
+        # Additive tier — absent on a stale/older cached blob (pre-this-change, e.g. mid
+        # rolling-deploy) or a malformed entry. Either case is just treated as "no scan data
+        # for this hydrate," not an error: rank._universe() already falls back to
+        # detailed-only coverage when this attribute is empty.
+        scan = trading.get("volExpansionScan")
+        if isinstance(scan, dict) and scan:
+            if not hasattr(store, "vol_expansion_scan"):
+                store.vol_expansion_scan = {}
+            for sym, per in scan.items():
+                if isinstance(per, dict):
+                    store.vol_expansion_scan.setdefault(str(sym), {}).update(per)
         if isinstance(trading.get("volExpEvents"), list):
             store.vol_exp_events = trading["volExpEvents"]
         if isinstance(trading.get("volExpTimeline"), dict):

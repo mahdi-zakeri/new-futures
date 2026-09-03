@@ -34,7 +34,7 @@ def _klines(n: int = 80, *, expand: bool = False) -> Klines:
         v.append(1000.0 + (500.0 if expand and i > n - 12 else 0.0))
         t.append(base + i * 900_000)  # 15m
         price = nxt
-    return Klines(interval="Min15", open=o, high=h, low=low, close=c, vol=v, time=t)
+    return Klines(interval="Min15", open=o, high=h, low=low, close=c, vol=v, amount=list(v), time=t)
 
 
 def test_directional_efficiency_high_on_trend():

@@ -82,6 +82,7 @@ For each: purpose, when / when not, variants, a11y.
 | `lib/ui/TradeDetail` | Selected closed trade | Editing fills |
 | `lib/ui/AlertRow` / `InsightCard` | Performance alerts / insights | Form validation |
 | `lib/ui/PayloadTable` | Opaque exchange JSON | Typed domain tables |
+| `lib/ui/SourceBanner` | LIVE / PAPER / BACKTEST / MARKET provenance on trader pages | Color-only badges; blending two books |
 | `lib/ui/AppHeader` | Global nav + theme | Page-local tabs |
 | `fmt*` in `format.ts` | All new numbers | Ad-hoc `toFixed` |
 

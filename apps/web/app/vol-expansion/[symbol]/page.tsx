@@ -306,8 +306,8 @@ export default function VolExpansionSymbolPage() {
           mode="ratio"
           thresholds={[1.5, 2, 3]}
           items={[
-            { label: "Current", value: item.volume },
-            { label: "Avg", value: item.avgVolume },
+            { label: "Current (USDT)", value: item.volume },
+            { label: "Avg (USDT)", value: item.avgVolume },
             { label: "Ratio×", value: item.volumeRatio },
           ]}
         />

@@ -72,7 +72,7 @@ export default function DashboardPage() {
         <MetricCard label="Breakouts" value={fmtScore(sum?.breakoutCount ?? 0)} />
         <MetricCard label="Active signals" value={fmtScore(ov?.signalsActive ?? sum?.signalsActive ?? 0)} />
         <MetricCard label="Session" value={(ov?.session?.active || []).join("+") || "—"} />
-        <MetricCard label="Paper equity" value={ov?.paperEquity != null ? fmtUsd(ov.paperEquity) : "—"} />
+        <MetricCard label="Paper equity (simulated)" value={ov?.paperEquity != null ? fmtUsd(ov.paperEquity) : "—"} context="not live account" />
       </div>
       {err ? <ErrorState>{err}</ErrorState> : null}
       {!ready && !err ? <LoadingSkeleton /> : null}
