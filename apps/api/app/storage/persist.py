@@ -83,6 +83,8 @@ class Persistence:
         "oiChange",
         "keyMaTestAtr",
         "keyMaTestRole",
+        "compressionWarning",
+        "compressionRatio",
         "signalScore",
         "signalState",
         "direction",

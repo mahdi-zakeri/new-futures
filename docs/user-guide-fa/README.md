@@ -36,6 +36,7 @@
 | [سیگنال‌ها (Signals)](signals/signals.md) | `/signals`, `/signals/[id]` | فهرستِ زنده‌ی سیگنال‌ها + جزئیاتِ کامل |
 | [قیف (Funnel)](signals/funnel.md) | `/funnel` | ۵ مرحله: چرا هر نماد ماند یا حذف شد |
 | [استراتژی‌ها (Strategies)](signals/strategies.md) | `/strategies`, `/strategies/[id]` | کاتالوگِ استراتژی‌ها + سلامتِ هرکدام |
+| [کشف الگو (Discovery)](signals/discovery.md) | `/discovery` | اجرایِ پژوهشیِ `pattern_discovery.py` از UI + Promoteِ تکی به Strategies |
 | [بک‌تست‌ها (Backtests)](signals/backtests.md) | `/backtests`, `/backtests/[id]` | اجرایِ استراتژی روی داده‌ی تاریخی |
 | [بازپخش (Replay)](signals/replay.md) | `/replay` | قدم‌زدنِ کندل‌به‌کندلِ تاریخی با کدِ زنده |
 | [پژوهش (Research)](signals/research.md) | `/research`, `/research/analogues`, `/research/events` | آمارِ «بعدِ یک شرط چه شد» روی تاریخچه |

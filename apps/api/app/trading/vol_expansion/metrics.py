@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from app.analytics.engine import Klines, mean
+from app.analytics.engine import Klines, atr_pct, mean
 
 EPS = 1e-12
 
@@ -92,6 +92,57 @@ def window_avg_abs_from_series(abs_rets: list[float], bars: int) -> float | None
     if bars < 3 or len(abs_rets) < bars:
         return None
     return mean(abs_rets[-bars:])
+
+
+def compression_signal(
+    kl: Klines,
+    *,
+    lookback_bars: int = 20,
+    atr_period: int = 14,
+    below_avg_factor: float = 0.75,
+    trend_down_factor: float = 0.80,
+) -> dict[str, Any]:
+    """Direction-agnostic pre-breakout warning: ATR_percentage — the exact same formula (and
+    default 14-period) as `atr_pct()` in app.analytics.engine, which features.py's own
+    `ATR_percentage` field and its `vol_series` percentile computation already use — re-derived
+    at each of the last `lookback_bars` closed-bar closes (trailing `atr_period`-bar window
+    ending at that bar), instead of just the current single value. No second ATR formula.
+
+    Fires when the recent half of that ATR% series is BOTH (a) below the whole window's own
+    average (currently quiet, not just declining from a still-elevated level) and (b) below the
+    older half's average (genuinely trending down across the window, not one quiet bar). No
+    prior rally/pump is assumed or required — a narrowing range ahead of a breakdown
+    continuation is treated the same as one ahead of a breakout.
+
+    `kl` must already be closed-bar-only (see engine.py::_kl's slice_completed).
+
+    Returns {"active": bool | None, "ratio": float | None}. `ratio` = newer-half ATR% avg /
+    older-half ATR% avg (lower = more compressed). Both are None — graceful "unknown", not a
+    guessed False — when fewer than `lookback_bars + atr_period` closed bars are available
+    (e.g. a recently-listed contract): re-deriving ATR% needs `atr_period` bars of warmup
+    *before* the first point in the lookback window, same as atr_pct() needs for a single value.
+    """
+    if lookback_bars < 4 or atr_period < 2:
+        return {"active": None, "ratio": None}
+    n = min(len(kl.high), len(kl.low), len(kl.close))
+    if n < lookback_bars + atr_period + 1:
+        return {"active": None, "ratio": None}
+    h, low, c = kl.high[:n], kl.low[:n], kl.close[:n]
+    series = [atr_pct(h[: i + 1], low[: i + 1], c[: i + 1], period=atr_period) for i in range(n - lookback_bars, n)]
+    if any(v <= EPS for v in series):
+        # atr_pct() returns 0.0 (not None) on its own insufficient-data path — treat that the
+        # same way here: unknown, not a false "compressing".
+        return {"active": None, "ratio": None}
+    half = lookback_bars // 2
+    older_avg = mean(series[:half])
+    newer_avg = mean(series[-half:])
+    window_avg = mean(series)
+    if older_avg <= EPS or window_avg <= EPS:
+        return {"active": None, "ratio": None}
+    ratio = newer_avg / older_avg
+    below_avg = newer_avg <= window_avg * below_avg_factor
+    trending_down = newer_avg <= older_avg * trend_down_factor
+    return {"active": bool(below_avg and trending_down), "ratio": round(ratio, 4)}
 
 
 # Oldest → newest. Matches _horizon_vols keys (includes 3D; 30D is longer than 7D).

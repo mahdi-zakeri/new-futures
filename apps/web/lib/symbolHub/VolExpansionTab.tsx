@@ -61,6 +61,8 @@ type Item = {
   coverage?: string;
   atrByTimeframe?: Record<string, { atr?: number | null; atrPercentage?: number | null; status?: string }>;
   keyMaTest?: KeyMaTest;
+  compressionWarning?: boolean | null;
+  compressionRatio?: number | null;
 };
 
 const MTF = ["5m", "15m", "1h", "4h", "12h", "24h"] as const;
@@ -189,6 +191,12 @@ export function VolExpansionTab({ symbol }: { symbol: string }) {
             </div>
             <div>
               State: <span className="chip">{item.signalState}</span>
+              {item.compressionWarning ? (
+                <span className="chip warn" title="Range has been narrowing over the lookback window — a warning, not a signal or a direction call">
+                  {" "}
+                  Compressing
+                </span>
+              ) : null}
             </div>
             <div>Direction: {item.direction}</div>
             <FreshnessBadge freshness={item.dataFreshness} lastUpdate={item.lastUpdate} />
@@ -384,6 +392,25 @@ export function VolExpansionTab({ symbol }: { symbol: string }) {
           </p>
         ) : (
           <p style={{ color: "var(--muted)" }}>Not currently testing any key MA.</p>
+        )}
+      </section>
+
+      <section className="card" style={{ marginTop: "var(--space-16)" }} id="chart-compression">
+        <h3>
+          Pre-breakout compression{" "}
+          {item.compressionWarning ? <span className="chip warn">Compressing</span> : null}
+        </h3>
+        <p style={{ color: "var(--muted)", fontSize: 12 }}>
+          Direction-agnostic early warning — range narrowing over the last 20 closed 1h bars, both below its own
+          window average and trending down. Not a signal, not a direction call, not a strategy gate.
+        </p>
+        {item.compressionRatio != null ? (
+          <p>
+            Recent-half range is <b>{(item.compressionRatio * 100).toFixed(0)}%</b> of the older-half range over the
+            lookback window.
+          </p>
+        ) : (
+          <p style={{ color: "var(--muted)" }}>Not enough closed 1h bars yet to evaluate.</p>
         )}
       </section>
 

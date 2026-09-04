@@ -234,6 +234,33 @@
 | **Cause** | Port conflicts (5432, 6379, 8123, 8000, 3000), missing `.env` file, or dependency not ready. |
 | **Fix** | Ensure ports are free. Copy `.env.example` to `.env`. Run `docker compose up --build`. Services have `depends_on` for ordering but no health checks — some may need manual restart. |
 
+### Pattern discovery already running
+
+| Field | Value |
+|-------|-------|
+| **Source** | `app/api/trading.py` → `POST /api/v1/trading/pattern-discovery` |
+| **Message** | `A pattern-discovery run is already in progress. Wait for it to finish before starting another.` |
+| **Cause** | A previous `scripts/pattern_discovery.py` subprocess is still `RUNNING`. Only one run is allowed so Ourbit public kline fetches are not doubled. |
+| **Fix** | Poll `GET /api/v1/trading/pattern-discovery/{jobId}` until `DONE` or `FAILED`, then POST again. |
+
+### Pattern discovery script missing
+
+| Field | Value |
+|-------|-------|
+| **Source** | `app/trading/pattern_discovery_jobs.py` |
+| **Message** | HTTP 503 — `pattern_discovery.py was not found on this API host…` |
+| **Cause** | API image/cwd has no `scripts/pattern_discovery.py` and `PATTERN_DISCOVERY_SCRIPT` is unset. |
+| **Fix** | Mount `./scripts` (compose) or copy the script into the image (`Dockerfile`). Set `PATTERN_DISCOVERY_SCRIPT` to an absolute path if needed. |
+
+### Pattern discovery job not found
+
+| Field | Value |
+|-------|-------|
+| **Source** | `app/api/trading.py` → `GET /api/v1/trading/pattern-discovery/{jobId}` |
+| **Message** | HTTP 404 — `pattern-discovery job not found` |
+| **Cause** | Unknown `jobId`, or jobs dir was wiped. |
+| **Fix** | Use `GET /api/v1/trading/pattern-discovery` for recent ids. |
+
 ### API Cannot Connect to Postgres
 
 | Field | Value |
@@ -242,3 +269,32 @@
 | **Message** | Connection refused to `postgres:5432` |
 | **Cause** | Postgres container not ready or wrong `DATABASE_URL`. |
 | **Fix** | In Docker, use `postgresql+asyncpg://ourbit:ourbit@postgres:5432/ourbit`. On host, use `localhost:15432` (mapped port). Ensure `infra/postgres/init.sql` created the schema. |
+
+## Pattern discovery
+
+### Discovery already running (409)
+
+| Field | Value |
+|-------|-------|
+| **Source** | `app/api/trading.py` → `POST /api/v1/trading/pattern-discovery` |
+| **Message** | `A pattern-discovery run is already in progress. Wait for it to finish before starting another.` |
+| **Cause** | Only one `scripts/pattern_discovery.py` subprocess is allowed — a second run would double Ourbit public-API load and CPU. |
+| **Fix** | Poll `GET /api/v1/trading/pattern-discovery/{jobId}` until DONE/FAILED, then POST again. |
+
+### Discovery script missing (503)
+
+| Field | Value |
+|-------|-------|
+| **Source** | `app/trading/pattern_discovery_jobs.py` |
+| **Message** | `pattern_discovery.py was not found on this API host...` |
+| **Cause** | API image/cwd does not contain `scripts/pattern_discovery.py`. |
+| **Fix** | Compose mounts `./scripts:/app/scripts`. Or set `PATTERN_DISCOVERY_SCRIPT`. Dockerfile copies the script into `/app/scripts/`. |
+
+### Discovery job not found (404)
+
+| Field | Value |
+|-------|-------|
+| **Source** | `app/api/trading.py` → `GET /api/v1/trading/pattern-discovery/{jobId}` |
+| **Message** | `pattern-discovery job not found` |
+| **Cause** | Unknown id, or jobs dir was cleared (ephemeral container without the data volume). |
+| **Fix** | List `GET /api/v1/trading/pattern-discovery` for ids still on disk. |

@@ -55,6 +55,8 @@ services:
       - redis
     volumes:
       - ./apps/api/app:/app/app
+      - ./scripts:/app/scripts:ro
+      - ./data/pattern_discovery_jobs:/app/data/pattern_discovery_jobs
     ports:
       - "8000:8000"
 

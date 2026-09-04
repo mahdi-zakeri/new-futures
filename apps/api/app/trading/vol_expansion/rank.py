@@ -24,6 +24,7 @@ SORT_KEYS = {
     "avgAbs5m",
     "avgAbs1h",
     "keyMaTestAtr",
+    "compressionRatio",
 }
 
 

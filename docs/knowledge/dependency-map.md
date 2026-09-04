@@ -116,6 +116,9 @@ trading/funding_ingest.py ← api/trading.py, workers/ingest.py
 trading/sessions.py ← trading/strategies.py (session_allowed)
                     ← trading/backtest.py (session_for_ts)
                     ← trading/signals.py (active_sessions)
+
+trading/pattern_discovery_jobs.py ← api/trading.py (POST/GET /pattern-discovery)
+                                  → scripts/pattern_discovery.py (subprocess, not an import)
 ```
 
 ### `trading/activity/` — market activity (independent of signal path)

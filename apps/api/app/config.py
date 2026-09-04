@@ -127,6 +127,21 @@ class Settings(BaseSettings):
     key_ma_test_atr: float = 0.5
     key_ma_test_lookback_bars: int = 5
 
+    # Pattern discovery CLI (scripts/pattern_discovery.py) launched as a subprocess
+    # from POST /api/v1/trading/pattern-discovery. Empty = auto-detect repo scripts/
+    # or /app/scripts. Jobs dir empty = data/pattern_discovery_jobs under repo root.
+    pattern_discovery_script: str = ""
+    pattern_discovery_jobs_dir: str = ""
+
+    # Compression pre-breakout warning (vol_expansion.metrics::compression_signal). Direction-
+    # agnostic early-warning annotation only — not a strategy gate, not part of classify_state's
+    # EARLY_EXPANSION/.../NORMALIZATION machine. Always computed on the 1h timeframe regardless
+    # of the row's own primary timeframe, so every row reports the same cross-market-consistent
+    # compression read (same rationale as ATR always being 14-period regardless of context).
+    compression_lookback_bars: int = 20
+    compression_below_avg_factor: float = 0.75
+    compression_trend_down_factor: float = 0.80
+
     # Online data policy — master switch. Feature enabled ≠ online allowed.
     online_data_enabled: bool = True
     online_data_mode: str = "full"  # offline | cached | selective | full

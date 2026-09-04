@@ -35,6 +35,7 @@ SORT_KEYS = {
     "avgAbs5m",
     "avgAbs1h",
     "keyMaTestAtr",
+    "compressionRatio",
     # Activity — lens-unique fields only.
     "activityScore",
     # Flow — lens-unique fields only.
@@ -98,17 +99,31 @@ def filter_rows(
     *,
     q: str | None = None,
     min_score: float | None = None,
+    min_vol_ratio: float | None = None,
+    min_volume_ratio: float | None = None,
+    min_oi_change: float | None = None,
     direction: str | None = None,
     state: str | None = None,
 ) -> list[dict[str, Any]]:
     """Same filter semantics as vol_expansion.rank.rank_board() — applied here to the merged
-    row instead of duplicated per-lens, since these are the base (Vol-Expansion) fields."""
+    row instead of duplicated per-lens, since these are the base (Vol-Expansion) fields.
+
+    Missing numeric fields are treated as 0 (same as min_score): a positive threshold excludes
+    activity-only / flow-only rows that have no Vol-Expansion lens. oiChange uses abs(), matching
+    rank_board() and sort_rows().
+    """
     out = rows
     if q:
         u = q.upper()
         out = [r for r in out if u in str(r.get("symbol") or "").upper()]
     if min_score is not None:
         out = [r for r in out if float(r.get("signalScore") or 0) >= min_score]
+    if min_vol_ratio is not None:
+        out = [r for r in out if float(r.get("volatilityRatio") or 0) >= min_vol_ratio]
+    if min_volume_ratio is not None:
+        out = [r for r in out if float(r.get("volumeRatio") or 0) >= min_volume_ratio]
+    if min_oi_change is not None:
+        out = [r for r in out if abs(float(r.get("oiChange") or 0)) >= min_oi_change]
     if direction:
         d = direction.upper()
         out = [r for r in out if r.get("direction") == d]

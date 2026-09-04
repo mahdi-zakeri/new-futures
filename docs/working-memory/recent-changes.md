@@ -2,7 +2,25 @@
 
 > Rolling window of last 10 significant changes. Oldest entries removed when full.
 
-## 1. Configurable trail ATR timeframe + MTF ATR display
+## 1. Pattern discovery from the web UI
+- **Date**: 2026-09-04
+- **Author**: agent
+- **Files**: `apps/api/app/trading/pattern_discovery_jobs.py`, `apps/api/app/api/trading.py`, `apps/web/app/discovery/page.tsx`, `apps/web/lib/ui/AppHeader.tsx`, `apps/api/tests/test_pattern_discovery_jobs.py`, `apps/api/Dockerfile`, `docker-compose.yml`
+- **What**: POST launches `scripts/pattern_discovery.py` as a subprocess (not on the API event loop). File-backed RUNNING/DONE/FAILED; 409 if a run is already in progress. UI polls and Promote POSTs one candidate to `/strategies`. CLI unchanged.
+
+## 1. Pattern discovery from the web UI
+- **Date**: 2026-09-04
+- **Author**: agent
+- **Files**: `apps/api/app/trading/pattern_discovery_jobs.py`, `apps/api/app/api/trading.py`, `apps/web/app/discovery/page.tsx`, `apps/web/lib/ui/AppHeader.tsx`, `apps/api/tests/test_pattern_discovery_api.py`
+- **What**: POST/GET `/pattern-discovery` launches `scripts/pattern_discovery.py` as a subprocess (one at a time, file-backed status). UI polls then Promote POSTs one payload to `/strategies`. CLI unchanged. No commit.
+
+## 2. Restore /market Vol-Expansion min filters
+- **Date**: 2026-09-04
+- **Author**: agent
+- **Files**: `apps/api/app/trading/market.py`, `apps/api/app/api/trading.py`, `apps/web/app/market/page.tsx`, `apps/api/tests/test_market_board.py`
+- **What**: `min_vol_ratio` / `min_volume_ratio` / `min_oi_change` on the unified board, same semantics as `rank_board()` (missing=0, |oiChange|). URL-backed toolbar inputs. No commit.
+
+## 2. Configurable trail ATR timeframe + MTF ATR display
 - **Date**: 2026-09-04
 - **Author**: agent
 - **Files**: `apps/api/app/trading/lifecycle_policy.py`, `apps/api/app/trading/lifecycle.py`, `apps/api/app/trading/vol_expansion/engine.py`, `apps/api/app/trading/strategies.py`, `apps/web/app/vol-expansion/[symbol]/page.tsx`, `docs/trading/exit.md`

@@ -4,7 +4,7 @@
 
 Current nav (`lib/ui/AppHeader.tsx`): grouped links; below 900px a Menu button reveals groups. Light/Dark via `data-theme`.
 
-Extra routes: `/`, `/account`, `/symbol/[symbol]`, `/signals/[id]`, `/strategies/[id]`, `/backtests/[id]`, `/research/events`, `/research/analogues`, `/vol-expansion/[symbol]`, `/leverage`.
+Extra routes: `/`, `/account`, `/symbol/[symbol]`, `/signals/[id]`, `/strategies/[id]`, `/backtests/[id]`, `/discovery`, `/research/events`, `/research/analogues`, `/vol-expansion/[symbol]`, `/leverage`.
 
 Trader decision cockpit is `/performance` (not `/dashboard`). `/dashboard` remains market universe overview.
 
@@ -20,6 +20,8 @@ Activity and Vol expansion stay first-class under Tape.
 | /scanner | opportunity rankings + signals |
 | /replay | replay sessions |
 | /backtests | run_backtest + extras |
+| /discovery | pattern_discovery.py subprocess jobs |
+| /discovery | pattern_discovery_jobs → scripts/pattern_discovery.py subprocess |
 | /ai | app/ai |
 | /chart | candles + signal/AI/activity markers |
 | /portfolio | paper book |

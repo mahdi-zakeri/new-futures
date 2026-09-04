@@ -236,6 +236,22 @@ def score_symbol(
 
     key_ma_test = feat_vals.get("key_ma_test")
 
+    # Pre-breakout compression warning — always on 1h bars (kl60, the worker's already-cached
+    # local kline window — no live Ourbit call in this per-tick path), independent of
+    # primary_tf. Separate call path from classify_state()/score_breakdown(): does not read or
+    # write `state`/`score`, purely additive. Graceful None/"unknown" (not a guessed False) when
+    # kl60 is absent or too short — see metrics.compression_signal for the definition.
+    compression = (
+        M.compression_signal(
+            kl60,
+            lookback_bars=settings.compression_lookback_bars,
+            below_avg_factor=settings.compression_below_avg_factor,
+            trend_down_factor=settings.compression_trend_down_factor,
+        )
+        if kl60
+        else {"active": None, "ratio": None}
+    )
+
     coverage = "FULL"
     if bootstrap:
         coverage = "BOOTSTRAP"
@@ -287,6 +303,13 @@ def score_symbol(
         "keyMaTest": key_ma_test,
         "keyMaTestAtr": abs(key_ma_test["distance_atr"]) if key_ma_test else None,
         "keyMaTestRole": key_ma_test["role"] if key_ma_test else None,
+        # compressionWarning: direction-agnostic pre-breakout annotation — ATR% narrowing over
+        # the last `compression_lookback_bars` 1h bars. NOT read by classify_state()/score_
+        # breakdown() and not a strategy gate — filterable/sortable dimension only, same
+        # treatment as keyMaTest above. null (not False) when there's too little local kline
+        # history to evaluate (e.g. a recently-listed contract) — graceful unknown, not a guess.
+        "compressionWarning": compression["active"],
+        "compressionRatio": compression["ratio"],
         "signalScore": br["score"],
         "scoreBreakdown": br["breakdown"],
         "signalState": state,

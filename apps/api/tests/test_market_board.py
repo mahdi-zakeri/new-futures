@@ -142,6 +142,48 @@ def test_filter_rows_min_score_and_q():
     assert [r["symbol"] for r in filter_rows(rows, direction="LONG_BIAS")] == ["AAA_USDT"]
 
 
+def test_filter_rows_vol_expansion_thresholds_exclude_missing_lens():
+    """min_vol_ratio / min_volume_ratio / min_oi_change match rank_board: missing → 0, oiChange uses abs()."""
+    rows = [
+        {
+            "symbol": "VE_USDT",
+            "hasVolExpansion": True,
+            "volatilityRatio": 2.0,
+            "volumeRatio": 1.8,
+            "oiChange": -0.12,
+            "signalScore": 40,
+        },
+        {
+            "symbol": "VE_LOW_USDT",
+            "hasVolExpansion": True,
+            "volatilityRatio": 1.1,
+            "volumeRatio": 0.9,
+            "oiChange": 0.01,
+            "signalScore": 40,
+        },
+        {
+            "symbol": "ACTONLY_USDT",
+            "hasVolExpansion": False,
+            "hasActivity": True,
+            "activityScore": 90,
+            "signalScore": None,
+        },
+        {
+            "symbol": "FLOWONLY_USDT",
+            "hasVolExpansion": False,
+            "hasFlow": True,
+            "capitalFlowScore": 80,
+        },
+    ]
+    assert [r["symbol"] for r in filter_rows(rows, min_vol_ratio=1.5)] == ["VE_USDT"]
+    assert [r["symbol"] for r in filter_rows(rows, min_volume_ratio=1.5)] == ["VE_USDT"]
+    assert [r["symbol"] for r in filter_rows(rows, min_oi_change=0.10)] == ["VE_USDT"]
+    # Omitting the new filters must not drop activity/flow-only rows (today's behavior).
+    untouched = [r["symbol"] for r in filter_rows(rows)]
+    assert untouched == ["VE_USDT", "VE_LOW_USDT", "ACTONLY_USDT", "FLOWONLY_USDT"]
+    assert [r["symbol"] for r in filter_rows(rows, min_score=30)] == ["VE_USDT", "VE_LOW_USDT"]
+
+
 def test_market_endpoint_reports_union_total_and_respects_dir():
     _reset_store()
     # All rows carry a real signalScore here (single-lens for this check, like

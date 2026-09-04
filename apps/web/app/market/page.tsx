@@ -28,6 +28,8 @@ type Row = {
   oiChange?: number | null;
   keyMaTest?: { period: number; type: string; role: string; distance_atr: number; test_bars: number } | null;
   keyMaTestAtr?: number | null;
+  compressionWarning?: boolean | null;
+  compressionRatio?: number | null;
   signalScore?: number | null;
   signalState?: string;
   direction?: string;
@@ -60,6 +62,7 @@ const SORTS: [string, string][] = [
   ["volumeRatio", "Volume"],
   ["oiChange", "OI"],
   ["keyMaTestAtr", "MA test"],
+  ["compressionRatio", "Compression"],
 ];
 
 function pct(v: number | null | undefined, digits = 2) {
@@ -90,6 +93,9 @@ function MarketBoardInner() {
   const sortDir = (search.get("dir") === "asc" ? "asc" : "desc") as "asc" | "desc";
   const q = search.get("q") || "";
   const minScore = search.get("minScore") || "";
+  const minVolRatio = search.get("minVolRatio") || "";
+  const minVolumeRatio = search.get("minVolumeRatio") || "";
+  const minOiChange = search.get("minOiChange") || "";
   const direction = search.get("direction") || "";
   const state = search.get("state") || "";
 
@@ -114,6 +120,9 @@ function MarketBoardInner() {
     if (initialLoad) setLoading(true);
     const params = new URLSearchParams({ timeframe: tf, sort, dir: sortDir, limit: "150" });
     if (minScore) params.set("min_score", minScore);
+    if (minVolRatio) params.set("min_vol_ratio", minVolRatio);
+    if (minVolumeRatio) params.set("min_volume_ratio", minVolumeRatio);
+    if (minOiChange) params.set("min_oi_change", minOiChange);
     if (direction) params.set("direction", direction);
     if (state) params.set("state", state);
     if (q) params.set("q", q);
@@ -137,7 +146,7 @@ function MarketBoardInner() {
     const ms = rows.length === 0 && initialLoad ? 3000 : 8000;
     const id = setInterval(load, ms);
     return () => clearInterval(id);
-  }, [tf, sort, sortDir, minScore, direction, state, q, rows.length, initialLoad]);
+  }, [tf, sort, sortDir, minScore, minVolRatio, minVolumeRatio, minOiChange, direction, state, q, rows.length, initialLoad]);
 
   function toggleSort(sortKey: string) {
     if (sort === sortKey) {
@@ -216,6 +225,27 @@ function MarketBoardInner() {
           onBlur={(e) => setParam("minScore", e.target.value)}
           style={{ width: 130 }}
         />
+        <input
+          placeholder="Min Vol ratio"
+          defaultValue={minVolRatio}
+          onBlur={(e) => setParam("minVolRatio", e.target.value)}
+          title="Minimum volatilityRatio (Vol-Expansion vol× vs 7d baseline)"
+          style={{ width: 110 }}
+        />
+        <input
+          placeholder="Min Volume ratio"
+          defaultValue={minVolumeRatio}
+          onBlur={(e) => setParam("minVolumeRatio", e.target.value)}
+          title="Minimum volumeRatio (USDT relative volume)"
+          style={{ width: 130 }}
+        />
+        <input
+          placeholder="Min |OI change|"
+          defaultValue={minOiChange}
+          onBlur={(e) => setParam("minOiChange", e.target.value)}
+          title="Minimum absolute oiChange (long or short OI move)"
+          style={{ width: 120 }}
+        />
         <select value={direction} onChange={(e) => setParam("direction", e.target.value)}>
           <option value="">Any direction</option>
           <option value="LONG_BIAS">Long bias</option>
@@ -250,7 +280,7 @@ function MarketBoardInner() {
               <th colSpan={7} style={GROUP_BORDER}>
                 Activity
               </th>
-              <th colSpan={17} style={GROUP_BORDER}>
+              <th colSpan={18} style={GROUP_BORDER}>
                 Vol-Expansion
               </th>
               <th colSpan={7} style={GROUP_BORDER}>
@@ -282,6 +312,7 @@ function MarketBoardInner() {
               <SortableTh label="Volu×" sortKey="volumeRatio" />
               <SortableTh label="OI" sortKey="oiChange" />
               <SortableTh label="MA test" sortKey="keyMaTestAtr" />
+              <SortableTh label="Compress" sortKey="compressionRatio" />
               <SortableTh label="Score" sortKey="signalScore" />
               <th>State</th>
               <th>Dir</th>
@@ -335,6 +366,9 @@ function MarketBoardInner() {
                   ) : (
                     "—"
                   )}
+                </td>
+                <td title={r.compressionRatio != null ? `Recent-half range is ${(r.compressionRatio * 100).toFixed(0)}% of the older-half range` : "Not enough 1h bars yet"}>
+                  {r.compressionWarning ? <span className="chip warn">Compressing</span> : "—"}
                 </td>
                 <td>
                   <b>{num(r.signalScore, 0)}</b>

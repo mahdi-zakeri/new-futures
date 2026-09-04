@@ -18,6 +18,13 @@ from app.security.deps import get_client, require_user
 from app.storage.memory import STORE
 from app.trading.backtest import CONTINUATION_GRID, ablation, param_sweep, run_backtest, sensitivity, walk_forward
 from app.trading.features import TF_MAP, compute_features
+from app.trading.pattern_discovery_jobs import (
+    DiscoveryBusy,
+    DiscoveryUnavailable,
+    get_job,
+    list_jobs,
+    start_job,
+)
 from app.trading.health import health
 from app.trading.intelligence import get_provider
 from app.trading.lifecycle import LIVE_UI, monitor_view
@@ -426,6 +433,9 @@ async def market_board(
     sort: str = "signalScore",
     dir: Literal["asc", "desc"] = "desc",
     min_score: float | None = None,
+    min_vol_ratio: float | None = None,
+    min_volume_ratio: float | None = None,
+    min_oi_change: float | None = None,
     direction: str | None = None,
     state: str | None = None,
     q: str | None = None,
@@ -444,7 +454,16 @@ async def market_board(
 
     rows = build_rows(STORE, timeframe=timeframe)
     total = len(rows)
-    rows = filter_rows(rows, q=q, min_score=min_score, direction=direction, state=state)
+    rows = filter_rows(
+        rows,
+        q=q,
+        min_score=min_score,
+        min_vol_ratio=min_vol_ratio,
+        min_volume_ratio=min_volume_ratio,
+        min_oi_change=min_oi_change,
+        direction=direction,
+        state=state,
+    )
     rows = sort_rows(rows, sort=sort, dir=dir)
     for i, r in enumerate(rows[:limit], 1):
         r["rank"] = i
@@ -1066,6 +1085,53 @@ async def backtest_detail(bid: str, _: str = Depends(require_user)):
     if not row:
         raise HTTPException(404, "backtest not found")
     return row
+
+
+class PatternDiscoveryIn(BaseModel):
+    symbols: str = "BTC_USDT,ETH_USDT,SOL_USDT,DOGE_USDT"
+    timeframe: str = "4h"
+    lookbackDays: int = 365
+    forwardBars: int = 6
+    favorableReturn: float = 0.03
+    warmup: int = 60
+    maxConditions: int = 3
+    minSampleSize: int = 30
+    minSymbols: int = 3
+    baselineMultiple: float = 1.5
+    isBars: int = 180
+    oosBars: int = 60
+    cache: str = ""
+    reportTopN: int = 20
+
+
+@router.post("/pattern-discovery")
+async def create_pattern_discovery(body: PatternDiscoveryIn, _: str = Depends(require_user)):
+    """Launch scripts/pattern_discovery.py in a subprocess. Returns immediately (RUNNING)."""
+    try:
+        rec = await start_job(body.model_dump())
+    except DiscoveryBusy:
+        raise HTTPException(
+            409,
+            "A pattern-discovery run is already in progress. Wait for it to finish before starting another.",
+        ) from None
+    except DiscoveryUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"jobId": rec["jobId"], "status": rec["status"], "startedAt": rec["startedAt"]}
+
+
+@router.get("/pattern-discovery")
+async def list_pattern_discovery(_: str = Depends(require_user)):
+    return {"items": list_jobs()}
+
+
+@router.get("/pattern-discovery/{job_id}")
+async def pattern_discovery_detail(job_id: str, _: str = Depends(require_user)):
+    rec = get_job(job_id)
+    if not rec:
+        raise HTTPException(404, "pattern-discovery job not found")
+    return rec
 
 
 @router.post("/backtests/walk-forward")

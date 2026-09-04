@@ -55,6 +55,7 @@
 | `sessions.py` | Trading session detection: `session_for_ts()`, `active_sessions()`, `allowed()`. |
 | `describe.py` | Human-readable descriptions of signals/evaluations. |
 | `research.py` | Research/backtest analysis helpers. |
+| `pattern_discovery_jobs.py` | Subprocess launcher for `scripts/pattern_discovery.py`. File-backed RUNNING/DONE/FAILED status; never runs discovery on the API event loop. |
 | `session_analytics.py` | Analytics grouped by trading session. |
 | `pipeline.py` | End-to-end scoring pipeline orchestration. |
 | `intelligence.py` | Intelligence output aggregation. |
@@ -216,7 +217,7 @@
 | `app/page.tsx` | Root page (redirects to dashboard). |
 | `next.config.ts` | Next.js config with API rewrites to FastAPI. |
 
-### Page Routes (36 routes)
+### Page Routes (37 routes)
 
 | Route | Purpose |
 |-------|---------|
@@ -234,6 +235,8 @@
 | `/performance` | Trader performance: LIVE ACCOUNT vs PAPER SIMULATION tabs (never blended). |
 | `/backtests` | Backtest runner and results list. |
 | `/backtests/[id]` | Individual backtest result detail. |
+| `/discovery` | Trigger/poll `pattern_discovery.py` and promote one survivor to `/strategies`. |
+| `/discovery` | Pattern-discovery research job: launch CLI subprocess, poll, promote one candidate into Strategies. |
 | `/ai` | AI analysis interface. |
 | `/news` | News feed with sentiment. |
 | `/online` | Online data policy management. |
