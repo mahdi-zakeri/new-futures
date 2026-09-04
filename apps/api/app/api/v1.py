@@ -72,23 +72,39 @@ async def market_symbol(symbol: str, _: str = Depends(require_user)):
 async def market_candles(
     symbol: str,
     interval: str = "1h",
+    start: int | None = None,
+    end: int | None = None,
     client: OurbitClient = Depends(get_client),
     settings: Settings = Depends(get_settings),
     _: str = Depends(require_user),
 ):
+    """start/end (epoch seconds, optional) request a specific historical window — used by the
+    "View on chart" trade overlay to fetch candles around a closed trade's own entry/exit,
+    since Ourbit's default (no start/end) response is always "latest N bars" and won't cover an
+    older trade. When either is set, the result is NOT written to STORE.klines: that cache is
+    the shared "latest live window" fallback read by the normal live-browsing chart AND by
+    trading.py's pipeline/backtest/strategy code (STORE.klines.get(symbol) — see those call
+    sites) — writing a historical window there would silently corrupt every other consumer's
+    live data. When start/end are absent, behavior is unchanged from before this parameter
+    existed (including the STORE.put_kline() write)."""
     mapped = settings.interval_map.get(interval, interval)
     if mapped not in settings.kline_allowlist:
         raise HTTPException(400, f"unsupported interval {interval}")
+    ranged = start is not None and end is not None
     try:
         with online_scope("api_candles", data_type="candles", symbol=symbol.upper(), timeframe=mapped, refresh="on_demand"):
-            data = await client.kline(symbol.upper(), mapped)
+            data = await client.kline(symbol.upper(), mapped, start=start, end=end) if ranged else await client.kline(symbol.upper(), mapped)
     except OnlineDeniedError:
+        if ranged:
+            raise HTTPException(503, "online candles denied for this historical range")
         cached = (STORE.klines.get(symbol.upper()) or {}).get(mapped)
         if cached:
             return {"interval": mapped, "data": cached, "source": "cache", "online": False}
         raise HTTPException(503, "online candles denied and no cache")
     except OurbitHttpError as exc:
         raise HTTPException(502, "upstream error") from exc
+    if ranged:
+        return {"interval": mapped, "data": data}
     STORE.put_kline(symbol.upper(), mapped, data if isinstance(data, dict) else {})
     return {"interval": mapped, "data": data}
 

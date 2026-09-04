@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { parseOurbitCandles, type Candle } from "./candles";
 import { CHART_FLAGS, defaultChartFlags, loadChartFlags, saveChartFlags, type ChartFlagId, type ChartFlagState } from "./chartFlags";
@@ -17,6 +17,26 @@ import { PriceChart, type ChartMarker, type ChartRangeSelect, type InitialRange,
 import { AiPanel, type AiContext } from "./AiPanel";
 
 const INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "8h", "1d"];
+
+const INTERVAL_SECONDS: Record<string, number> = {
+  "1m": 60,
+  "5m": 5 * 60,
+  "15m": 15 * 60,
+  "30m": 30 * 60,
+  "1h": 3600,
+  "4h": 4 * 3600,
+  "8h": 8 * 3600,
+  "1d": 24 * 3600,
+};
+
+/** Same default padding rule as PriceChart's own initialRange viewport-centering
+ * (Math.max(20, hi - lo) bars) — computed here from the trade's own duration instead of
+ * already-loaded bar indices (we haven't fetched candles yet), so the historical fetch window
+ * and the eventual viewport padding are the same number of bars, not two different rules. */
+function paddingBarsFor(startTs: number, endTs: number, intervalSec: number): number {
+  const tradeBars = Math.ceil(Math.abs(endTs - startTs) / intervalSec);
+  return Math.max(20, tradeBars);
+}
 
 function asOverlay(row: Record<string, unknown>): SignalOverlay {
   return {
@@ -108,19 +128,42 @@ export function SignalPriceChart({
     if (overlay) setSignals([overlay]);
   }, [overlay, overlayKey]);
 
+  // A closed trade's own window is static — re-fetching the identical historical candle range
+  // every 15s (the normal live-chart poll cadence) is pure waste. Only the candles request is
+  // skipped on repeat ticks; everything else in `load()` keeps polling exactly as before.
+  const rangedFetchedRef = useRef(false);
+
+  useEffect(() => {
+    rangedFetchedRef.current = false;
+  }, [symbol, iv, initialRange?.startTs, initialRange?.endTs]);
+
   useEffect(() => {
     let stop = false;
     const load = () => {
-      api<unknown>(`/api/v1/markets/${symbol}/candles?interval=${iv}`)
-        .then((raw) => {
-          if (!stop) {
-            setCandles(parseOurbitCandles(raw));
-            setErr("");
-          }
-        })
-        .catch((e) => {
-          if (!stop) setErr(e.message);
-        });
+      const skipCandles = !!initialRange && rangedFetchedRef.current;
+      if (!skipCandles) {
+        const intervalSec = INTERVAL_SECONDS[iv] || 3600;
+        const candlesUrl = initialRange
+          ? (() => {
+              const padBars = paddingBarsFor(initialRange.startTs, initialRange.endTs, intervalSec);
+              const padSec = padBars * intervalSec;
+              const start = Math.floor(Math.min(initialRange.startTs, initialRange.endTs) - padSec);
+              const end = Math.ceil(Math.max(initialRange.startTs, initialRange.endTs) + padSec);
+              return `/api/v1/markets/${symbol}/candles?interval=${iv}&start=${start}&end=${end}`;
+            })()
+          : `/api/v1/markets/${symbol}/candles?interval=${iv}`;
+        api<unknown>(candlesUrl)
+          .then((raw) => {
+            if (!stop) {
+              setCandles(parseOurbitCandles(raw));
+              setErr("");
+              if (initialRange) rangedFetchedRef.current = true;
+            }
+          })
+          .catch((e) => {
+            if (!stop) setErr(e.message);
+          });
+      }
       if (loadSymbolSignals) {
         api<{ items: Record<string, unknown>[] }>(`/api/v1/trading/signals?symbol=${symbol}`)
           .then((r) => {
@@ -199,7 +242,7 @@ export function SignalPriceChart({
       stop = true;
       clearInterval(id);
     };
-  }, [symbol, iv, loadSymbolSignals]);
+  }, [symbol, iv, loadSymbolSignals, initialRange?.startTs, initialRange?.endTs]);
 
   useEffect(() => {
     if (!flags.srMtf) {
