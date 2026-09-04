@@ -261,9 +261,38 @@ def evaluate_universe(store: Any, risk: RiskConfig | None = None, top_n: int = 4
     return new_signals
 
 
+def _amount24_usdt(row: dict[str, Any], *keys: str) -> float | None:
+    for key in keys:
+        raw = row.get(key)
+        if raw is None or raw == "":
+            continue
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def overview(store: Any) -> dict[str, Any]:
     st = session_state()
     active = [s for s in store.signals if s.get("status") in LIVE_UI and s.get("status") != "CANDIDATE"]
+    tickers = store.tickers or {}
+    intel_amt = {
+        str(row.get("symbol")): _amount24_usdt(row, "amount24h") or 0.0
+        for row in (store.intel or [])
+        if row.get("symbol")
+    }
+    # Prefer raw ticker amount24 (worker ingest). On the API process, hydrate only
+    # stubs tickers as {symbol} and keeps the same notional on intel as amount24h.
+    total = 0.0
+    for t in tickers.values():
+        amt = _amount24_usdt(t, "amount24")
+        if amt is None:
+            amt = intel_amt.get(str(t.get("symbol") or ""), 0.0)
+        total += amt
+    if not tickers:
+        total = sum(intel_amt.values())
+    ticker_count = len(tickers) if tickers else len(intel_amt)
     return {
         "session": {
             "active": list(st.active),
@@ -275,4 +304,6 @@ def overview(store: Any) -> dict[str, Any]:
         "paperEquity": store.paper.get("equity"),
         "paperDrawdown": store.paper.get("drawdown"),
         "provider": get_provider().name,
+        "totalVolume24hUsdt": total,
+        "tickerCount": ticker_count,
     }

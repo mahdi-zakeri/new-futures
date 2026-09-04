@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.analytics.engine import Klines
 from app.storage.memory import STORE
+from app.trading.features import compute_features
 from app.trading.vol_expansion.metrics import (
     avg_absolute_change,
     directional_efficiency,
@@ -12,7 +13,7 @@ from app.trading.vol_expansion.metrics import (
 )
 from app.trading.vol_expansion.rank import rank_board
 from app.trading.vol_expansion.score import classify_direction, classify_state, score_breakdown
-from app.trading.vol_expansion.engine import refresh_vol_expansion, score_symbol
+from app.trading.vol_expansion.engine import analysis_payload, atr_by_timeframe, refresh_vol_expansion, score_symbol
 
 
 def _klines(n: int = 80, *, expand: bool = False) -> Klines:
@@ -132,6 +133,56 @@ def test_bootstrap_with_few_bars():
     assert row["coverage"] == "BOOTSTRAP"
 
 
+def test_score_symbol_atr_percentage_matches_compute_features():
+    """Scanner atrPercentage is the same ATR_percentage compute_features already returns — not a second ATR."""
+    kl = _klines(80, expand=True)
+    expected = compute_features("ATRCOL_USDT", "15m", kl, kl.time[-1])["values"]["ATR_percentage"]
+    STORE.vol_expansion = {}
+    STORE.klines = {"ATRCOL_USDT": {"Min15": kl}}
+    STORE.tickers["ATRCOL_USDT"] = {"symbol": "ATRCOL_USDT", "lastPrice": kl.close[-1]}
+    row = score_symbol(STORE, "ATRCOL_USDT", timeframe="15m")
+    assert row is not None
+    assert row["atrPercentage"] == expected
+    assert expected > 0
+
+
+def _klines_priced(start: float, n: int = 80, *, rel_move: float) -> Klines:
+    """Closed bars whose range scales with price so ATR% tracks rel_move, not the quote."""
+    o, h, low, c, v, t = [], [], [], [], [], []
+    price = start
+    base = 1_700_000_000_000
+    for i in range(n):
+        o.append(price)
+        nxt = price * (1.0 + rel_move)
+        c.append(nxt)
+        h.append(max(price, nxt) * (1.0 + rel_move * 0.5))
+        low.append(min(price, nxt) * (1.0 - rel_move * 0.5))
+        v.append(1000.0)
+        t.append(base + i * 900_000)
+        price = nxt
+    return Klines(interval="Min15", open=o, high=h, low=low, close=c, vol=v, amount=list(v), time=t)
+
+
+def test_atr_percentage_normalizes_across_price_levels():
+    """A cheap, jumpy name must show a higher ATR% than a high-priced quiet name (the column's point)."""
+    btc = _klines_priced(100_000.0, rel_move=0.001)
+    alt = _klines_priced(0.04, rel_move=0.02)
+    STORE.vol_expansion = {}
+    STORE.klines = {"BTC_USDT": {"Min15": btc}, "PEPE_USDT": {"Min15": alt}}
+    STORE.tickers["BTC_USDT"] = {"symbol": "BTC_USDT", "lastPrice": btc.close[-1]}
+    STORE.tickers["PEPE_USDT"] = {"symbol": "PEPE_USDT", "lastPrice": alt.close[-1]}
+    btc_row = score_symbol(STORE, "BTC_USDT", timeframe="15m")
+    alt_row = score_symbol(STORE, "PEPE_USDT", timeframe="15m")
+    assert btc_row is not None and alt_row is not None
+    assert alt_row["atrPercentage"] > btc_row["atrPercentage"] * 5
+    STORE.vol_expansion = {
+        "BTC_USDT": {"15m": btc_row},
+        "PEPE_USDT": {"15m": alt_row},
+    }
+    ranked = rank_board(STORE, timeframe="15m", sort="atrPercentage", dir="desc")
+    assert [r["symbol"] for r in ranked] == ["PEPE_USDT", "BTC_USDT"]
+
+
 def test_ensure_vol_expansion_from_klines():
     STORE.vol_expansion = {}
     STORE.klines = {"ZZZ_USDT": {"Min15": _klines(90, expand=True), "Min5": _klines(90, expand=True)}}
@@ -198,3 +249,34 @@ def test_ensure_vol_expansion_from_klines():
             assert "timestamp" in body_mf["items"][0]
             assert "momentumFlowPct" in body_mf["items"][0]
             assert "state" in body_mf["items"][0]
+
+
+def test_atr_by_timeframe_matches_compute_features_per_tf():
+    from dataclasses import replace
+
+    kl = _klines(80, expand=False)
+    ts = 2_000_000_000_000
+    STORE.klines["ATFMTF_USDT"] = {
+        "Min5": replace(kl, interval="Min5"),
+        "Min15": replace(kl, interval="Min15"),
+        "Min60": replace(kl, interval="Min60"),
+        "Hour4": replace(kl, interval="Hour4"),
+        "Day1": replace(kl, interval="Day1"),
+    }
+    STORE.tickers["ATFMTF_USDT"] = {"symbol": "ATFMTF_USDT", "lastPrice": kl.close[-1]}
+    STORE.vol_expansion = {}
+    got = atr_by_timeframe(STORE, "ATFMTF_USDT", ts)
+    feat_tf = {"5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h", "24h": "1d"}
+    ourbit = {"5m": "Min5", "15m": "Min15", "1h": "Min60", "4h": "Hour4", "24h": "Day1"}
+    for display, ftf in feat_tf.items():
+        expected = compute_features("ATFMTF_USDT", ftf, STORE.klines["ATFMTF_USDT"][ourbit[display]], ts)["values"]
+        assert got[display]["status"] == "AVAILABLE"
+        assert got[display]["atr"] == expected["ATR"]
+        assert got[display]["atrPercentage"] == expected["ATR_percentage"]
+    row = score_symbol(STORE, "ATFMTF_USDT", timeframe="15m", ts_ms=ts)
+    assert row is not None
+    STORE.vol_expansion["ATFMTF_USDT"] = {"15m": row}
+    payload = analysis_payload(STORE, "ATFMTF_USDT", "15m")
+    assert payload is not None
+    assert "atrByTimeframe" in payload
+    assert payload["atrByTimeframe"]["15m"]["atr"] == got["15m"]["atr"]

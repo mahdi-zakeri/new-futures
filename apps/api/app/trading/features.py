@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -16,6 +17,7 @@ from app.analytics.engine import (
     stdev,
     _f,
 )
+from app.config import get_settings
 from app.trading.versions import FEATURE_VERSION
 
 TF_MAP = {
@@ -48,6 +50,117 @@ def sma(values: list[float], n: int) -> float:
     if len(values) < n or n <= 0:
         return 0.0
     return mean(values[-n:])
+
+
+def sma_series(values: list[float], n: int) -> list[float]:
+    """Rolling SMA over the whole series, O(len(values)) via a sliding sum. Shorter than
+    `values` by n-1 (no value until n samples exist) — unlike `ema()`, which self-warms
+    from the first sample and is always the same length as its input."""
+    if n <= 0 or len(values) < n:
+        return []
+    out: list[float] = []
+    window_sum = sum(values[:n])
+    out.append(window_sum / n)
+    for i in range(n, len(values)):
+        window_sum += values[i] - values[i - n]
+        out.append(window_sum / n)
+    return out
+
+
+_KEY_MA_RE = re.compile(r"^(EMA|SMA)(\d+)$")
+
+
+def _key_ma_series(c: list[float], key: str, cache: dict[str, list[float]]) -> tuple[str, int, list[float]] | None:
+    m = _KEY_MA_RE.match(key)
+    if not m:
+        return None
+    kind, period = m.group(1), int(m.group(2))
+    if key in cache:
+        return kind, period, cache[key]
+    series = ema(c, period) if kind == "EMA" else sma_series(c, period)
+    return kind, period, series
+
+
+def key_ma_test(
+    c: list[float],
+    atr: float,
+    *,
+    keys: list[str],
+    threshold_atr: float,
+    lookback_bars: int,
+    series_cache: dict[str, list[float]] | None = None,
+) -> dict[str, Any] | None:
+    """Which configured "key" moving average (if any) price is currently testing as
+    support/resistance — ATR-normalized distance, same approach as
+    strategies.pullback_ema's pb_dist_atr. Deliberately not a strategy/funnel gate: a
+    filterable/sortable feature dimension only, no validated predictive evidence yet.
+
+    Simplification: normalizes every bar in the lookback window by the single *current*
+    ATR (not a per-bar historical ATR series) — this codebase has no rolling-ATR series
+    either, and pb_dist_atr itself only ever compares one bar to the current ATR.
+    """
+    if atr <= 0 or not c or not keys:
+        return None
+    cache = series_cache if series_cache is not None else {}
+    candidates: list[dict[str, Any]] = []
+    for key in keys:
+        resolved = _key_ma_series(c, key, cache)
+        if resolved is None:
+            continue
+        kind, period, series = resolved
+        if not series:
+            continue
+        idx_len = len(series)
+        # EMA series aligns 1:1 with c; SMA series is shorter by (period-1) — indexing
+        # each series from its own end (idx_len - 1 - k) handles both cases uniformly.
+
+        def series_value_bars_ago(k: int) -> tuple[float, float] | None:
+            c_i = len(c) - 1 - k
+            s_i = idx_len - 1 - k
+            if c_i < 0 or s_i < 0:
+                return None
+            return c[c_i], series[s_i]
+
+        now = series_value_bars_ago(0)
+        if now is None:
+            continue
+        close_now, ma_now = now
+        distance_atr = (close_now - ma_now) / atr
+        if abs(distance_atr) >= threshold_atr:
+            continue  # ABOVE / BELOW — not currently a test
+
+        test_bars = 0
+        for k in range(lookback_bars):
+            pair = series_value_bars_ago(k)
+            if pair is None:
+                break
+            c_k, ma_k = pair
+            if abs((c_k - ma_k) / atr) < threshold_atr:
+                test_bars += 1
+
+        # Role from N bars ago (not the current single bar): was price below or above
+        # this MA back then? Below-then-rising-into-it = testing as resistance;
+        # above-then-falling-into-it = testing as support.
+        back = series_value_bars_ago(min(lookback_bars, idx_len - 1, len(c) - 1))
+        if back is None:
+            continue
+        close_back, ma_back = back
+        role = "SUPPORT_TEST" if close_back >= ma_back else "RESISTANCE_TEST"
+
+        candidates.append(
+            {
+                "period": period,
+                "type": kind,
+                "role": role,
+                "distance_atr": round(distance_atr, 4),
+                "test_bars": test_bars,
+            }
+        )
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: abs(x["distance_atr"]))
+    return candidates[0]
 
 
 def atr_abs(highs: list[float], lows: list[float], closes: list[float], period: int = 14) -> float:
@@ -230,11 +343,15 @@ def compute_features(
     e9 = ema(c, 9)
     e21 = ema(c, 21)
     e50 = ema(c, 50)
+    e60 = ema(c, 60)
     e200 = ema(c, 200)
+    sma60 = sma_series(c, 60)
     add("EMA9", e9[-1] if e9 else last)
     add("EMA21", e21[-1] if e21 else last)
     add("EMA50", e50[-1] if e50 else last)
+    add("EMA60", e60[-1] if e60 else last)
     add("EMA200", e200[-1] if e200 else last)
+    add("SMA60", sma60[-1] if sma60 else 0.0)
     slope = 0.0
     if len(e21) >= 5 and last:
         slope = (e21[-1] - e21[-5]) / last
@@ -294,6 +411,16 @@ def compute_features(
     add("funding_percentile", 50.0)
     add("funding_extreme", 1.0 if abs(funding) >= 0.0015 else 0.0)
 
+    settings = get_settings()
+    ma_test = key_ma_test(
+        c,
+        atr,
+        keys=settings.key_ma_period_list,
+        threshold_atr=settings.key_ma_test_atr,
+        lookback_bars=settings.key_ma_test_lookback_bars,
+        series_cache={"EMA9": e9, "EMA21": e21, "EMA50": e50, "EMA60": e60, "EMA200": e200, "SMA60": sma60},
+    )
+
     values = {f.name: f.value for f in records}
     if rel is None:
         for key in (
@@ -320,6 +447,7 @@ def compute_features(
             "high": h[-1] if h else last,
             "low": low[-1] if low else last,
             "bars": float(n),
+            "key_ma_test": ma_test,
         }
     )
     return {

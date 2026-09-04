@@ -39,7 +39,7 @@ export function ChartVolPanel({ symbol, insight, ve, veErr, selectedEvent, onSel
     <section className="card" style={{ marginTop: 12 }}>
       <div className="toolbar" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
         <h3 style={{ margin: 0 }}>Vol expansion · predictive watch</h3>
-        <Link className="chip" href={`/vol-expansion/${symbol}`}>
+        <Link className="chip" href={`/symbol/${symbol}?tab=vol-expansion`}>
           Full analysis →
         </Link>
       </div>

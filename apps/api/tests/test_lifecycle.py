@@ -367,3 +367,65 @@ def test_paper_fill_from_triggered():
     assert book["openCount"] == 1
     on_signal(book, sig, 100_000.0, RiskConfig())
     assert book["openCount"] == 1
+
+
+def _trail_fixture():
+    """Active long, TPs out of reach, already past trail_after_R / break_even_R."""
+    sig = _sig(
+        status=ACTIVE,
+        takeProfit=200_000.0,
+        takeProfit1=200_000.0,
+        takeProfit2=200_000.0,
+        takeProfitFinal=200_000.0,
+        featuresAtSignal={"ATR": 800.0, "close": 100_000.0},
+    )
+    pos = {
+        "id": "p",
+        "direction": "LONG",
+        "qty": 1.0,
+        "qtyInitial": 1.0,
+        "entry": 100_000.0,
+        "stopLoss": 98_500.0,
+        "initialStop": 98_500.0,
+        "openedAt": 1_000_000.0,
+        "tp1Done": False,
+        "tp2Done": False,
+        "tpFinalDone": False,
+    }
+    snap = {
+        "values": {"ATR": 800.0, "close": 102_000.0},
+        "mtf": {"perTimeframeValues": {"15m": {"ATR": 800.0}, "4h": {"ATR": 1_500.0}}},
+    }
+    ev = market_event(kind="candle", last=102_000.0, high=102_000.0, low=101_000.0, ts=1_000_080.0, event_id="trailatr")
+    return sig, pos, snap, ev
+
+
+def test_trail_atr_timeframe_none_matches_legacy_snapshot_atr():
+    """Default / explicit None must keep today's snap['values']['ATR'] lookup."""
+    sig_a, pos_a, snap, ev = _trail_fixture()
+    sig_b, pos_b, _, _ = _trail_fixture()
+    pol_legacy = _pol(hit_mode="CANDLE_MODE", trail_kind="atr", trail_after_R=1.0, break_even_R=99.0)
+    pol_none = _pol(
+        hit_mode="CANDLE_MODE",
+        trail_kind="atr",
+        trail_after_R=1.0,
+        break_even_R=99.0,
+        trail_atr_timeframe=None,
+    )
+    apply_position(sig_a, pos_a, ev, snap, pol_legacy)
+    apply_position(sig_b, pos_b, ev, snap, pol_none)
+    assert pos_a["stopLoss"] == pos_b["stopLoss"]
+    assert pos_a["stopLoss"] > 98_500.0
+
+
+def test_trail_atr_timeframe_4h_uses_htf_not_entry_atr():
+    sig_entry, pos_entry, snap, ev = _trail_fixture()
+    sig_htf, pos_htf, _, _ = _trail_fixture()
+    common = dict(hit_mode="CANDLE_MODE", trail_kind="atr", trail_after_R=1.0, break_even_R=99.0)
+    apply_position(sig_entry, pos_entry, ev, snap, _pol(**common, trail_atr_timeframe=None))
+    apply_position(sig_htf, pos_htf, ev, snap, _pol(**common, trail_atr_timeframe="4h"))
+    assert pos_htf["stopLoss"] < pos_entry["stopLoss"]
+    # LONG ATR trail: extreme - ATR*mult. Larger 4h ATR → lower (wider) stop, still above initial SL.
+    extreme = 102_000.0
+    assert abs(pos_htf["stopLoss"] - (extreme - 1_500.0 * 2.0)) < 1e-6
+    assert abs(pos_entry["stopLoss"] - (extreme - 800.0 * 2.0)) < 1e-6

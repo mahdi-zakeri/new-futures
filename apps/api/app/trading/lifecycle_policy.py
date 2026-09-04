@@ -44,6 +44,9 @@ class LifecyclePolicy:
     break_even_buffer_pct: float = 0.0004
     trail_kind: str = "atr"  # none | atr | pct | chandelier | swing
     trail_atr_multiplier: float = 2.0
+    # None = trail on the live monitoring snapshot's ATR (entry/trigger TF). A display
+    # timeframe ("5m"/"15m"/"1h"/"4h"/"24h") pulls ATR from snap.mtf.perTimeframeValues.
+    trail_atr_timeframe: str | None = None
     trail_pct: float = 0.012
     trail_after_R: float = 1.0
     max_mae_R: float | None = None

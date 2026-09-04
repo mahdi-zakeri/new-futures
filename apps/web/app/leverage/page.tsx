@@ -95,7 +95,7 @@ export default function LeveragePage() {
                   {rows.map((r) => (
                     <tr key={r.symbol}>
                       <td>
-                        <Link className="sym" href={`/vol-expansion/${r.symbol}`}>
+                        <Link className="sym" href={`/symbol/${r.symbol}?tab=vol-expansion`}>
                           {r.symbol}
                         </Link>
                       </td>

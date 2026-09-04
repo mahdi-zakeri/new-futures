@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { AnalyticBars, FreshnessBadge } from "@/lib/AnalyticBars";
 import { MomentumFlowChart, type MomentumFlowPoint } from "@/lib/ui/MomentumFlowChart";
@@ -12,6 +11,14 @@ type Breakdown = Record<
   string,
   { status?: string; points?: number | null; maxPoints?: number; raw?: number | null }
 >;
+
+type KeyMaTest = {
+  period: number;
+  type: string;
+  role: string;
+  distance_atr: number;
+  test_bars: number;
+} | null;
 
 type Item = {
   symbol: string;
@@ -52,6 +59,8 @@ type Item = {
   performance?: { status?: string; note?: string };
   alertQuality?: { status?: string; earlyToPeakMs?: number | null; note?: string; earlyTs?: number; confirmedTs?: number; extremeTs?: number };
   coverage?: string;
+  atrByTimeframe?: Record<string, { atr?: number | null; atrPercentage?: number | null; status?: string }>;
+  keyMaTest?: KeyMaTest;
 };
 
 const MTF = ["5m", "15m", "1h", "4h", "12h", "24h"] as const;
@@ -69,14 +78,17 @@ function pct(v: number | null | undefined, d = 2) {
   if (v == null || !Number.isFinite(v)) return "—";
   return `${(v * 100).toFixed(d)}%`;
 }
+/** ATR_percentage is already percent-of-price (atr_pct ×100). */
+function pctPoints(v: number | null | undefined, d = 2) {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return `${v.toFixed(d)}%`;
+}
 function num(v: number | null | undefined, d = 2) {
   if (v == null || !Number.isFinite(v)) return "—";
   return v.toFixed(d);
 }
 
-export default function VolExpansionSymbolPage() {
-  const params = useParams();
-  const symbol = String(params.symbol || "").toUpperCase();
+export function VolExpansionTab({ symbol }: { symbol: string }) {
   const [tf, setTf] = useState("15m");
   const [mode, setMode] = useState<"signed" | "abs" | "range">("signed");
   const [item, setItem] = useState<Item | null>(null);
@@ -148,29 +160,17 @@ export default function VolExpansionSymbolPage() {
   }
 
   if (err) {
-    return (
-      <main>
-        <p className="err">{err}</p>
-        <Link href="/vol-expansion">← Scanner</Link>
-      </main>
-    );
+    return <p className="err">{err}</p>;
   }
   if (!item) {
-    return (
-      <main>
-        <p style={{ color: "var(--muted)" }}>Loading {symbol}… waiting for Min15 klines if this persists.</p>
-        <Link href="/vol-expansion">← Scanner</Link>
-      </main>
-    );
+    return <p style={{ color: "var(--muted)" }}>Loading {symbol}… waiting for Min15 klines if this persists.</p>;
   }
 
   const bd = item.scoreBreakdown || {};
+  const km = item.keyMaTest;
 
   return (
-    <main>
-      <p>
-        <Link href="/vol-expansion">← Volatility Expansion</Link> · <Link href={`/chart?symbol=${symbol}`}>Price chart</Link>
-      </p>
+    <>
       <header className="banner" style={{ marginBottom: "var(--space-16)" }}>
         <div className="toolbar" style={{ justifyContent: "space-between" }}>
           <div>
@@ -247,6 +247,41 @@ export default function VolExpansionSymbolPage() {
         items={mtfBars}
         format={(v) => `${(v * 100).toFixed(2)}%`}
       />
+
+      <section className="card" id="chart-atr" style={{ marginTop: "var(--space-16)", marginBottom: "var(--space-16)" }}>
+        <h3>ATR by timeframe</h3>
+        <p style={{ color: "var(--muted)", fontSize: 12 }}>
+          Same 14-period ATR as strategy features. ATR is in price units (not comparable across symbols). ATR% is ATR/price,
+          comparable. Higher-timeframe ATR is usually larger in absolute terms — a trail on 4h/24h is wider than one on 5m/15m.
+          Trailing-stop timeframe is set on the signal via <code>lifecyclePolicy.trail_atr_timeframe</code> (no policy editor in the UI yet). Default: unset = entry-timeframe ATR.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>TF</th>
+              <th className="num">ATR</th>
+              <th className="num">ATR%</th>
+              <th>Coverage</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(["5m", "15m", "1h", "4h", "24h"] as const).map((t) => {
+              const pack = item.atrByTimeframe?.[t];
+              const ok = pack?.status === "AVAILABLE";
+              return (
+                <tr key={t}>
+                  <td>{t}</td>
+                  <td className="num">{ok ? num(pack?.atr, 4) : "—"}</td>
+                  <td className="num">{ok ? pctPoints(pack?.atrPercentage) : "—"}</td>
+                  <td>
+                    <span className="chip">{pack?.status || "UNAVAILABLE"}</span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
 
       <div className="grid2" style={{ marginTop: "var(--space-16)" }}>
         <AnalyticBars
@@ -336,6 +371,22 @@ export default function VolExpansionSymbolPage() {
         </section>
       </div>
 
+      <section className="card" style={{ marginTop: "var(--space-16)" }} id="chart-key-ma">
+        <h3>Key MA test</h3>
+        <p style={{ color: "var(--muted)", fontSize: 12 }}>
+          ATR-normalized distance to the nearest configured key moving average. Filterable/sortable dimension only — not a
+          strategy or funnel gate.
+        </p>
+        {km ? (
+          <p>
+            <span className="chip">{km.role === "RESISTANCE_TEST" ? "Resistance test" : "Support test"}</span> {km.type}
+            {km.period} · distance {num(km.distance_atr, 3)} ATR · {km.test_bars} of last bars within threshold
+          </p>
+        ) : (
+          <p style={{ color: "var(--muted)" }}>Not currently testing any key MA.</p>
+        )}
+      </section>
+
       <section className="card" style={{ marginTop: "var(--space-16)" }} id="chart-momentum-flow">
         <h3>Momentum flow</h3>
         <p style={{ color: "var(--muted)", fontSize: 12 }}>
@@ -394,6 +445,6 @@ export default function VolExpansionSymbolPage() {
           </p>
         </section>
       </div>
-    </main>
+    </>
   );
 }

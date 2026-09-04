@@ -1,6 +1,6 @@
 # MTF Trend Continuation (`mtf_trend_continuation`)
 
-Version `continuation:v1.0` — BASELINE_V1. Conservative defaults, **not** optimized.
+Version `continuation:v1.2` — BASELINE_V1 plus a configurable middle-timeframe archetype (`trend_timeframe_regime`). Conservative defaults, **not** optimized. Default `AGREE_WITH_HTF` is the v1.0/v1.1 continuation gate (unchanged).
 
 **No AI / ML / LLM / OpenRouter.** `ruleScore` is grouped satisfied-rule strength on 0-100. It is **not** a probability of profit and does not predict the future. Historical backtest numbers are not future expectation.
 
@@ -19,7 +19,7 @@ Hierarchical, not `sum(all indicators)`. Any **hard** failure stops the ladder.
 ```mermaid
 flowchart TD
   L1[Layer 1 market filter]
-  L2[Layer 2 HTF direction 4h plus 1h]
+  L2[Layer 2 HTF direction plus trend TF]
   L3[Layer 3 regime allowlist]
   L4[Layer 4 structure breakout or pullback]
   L5[Layer 5 volume confirmation]
@@ -45,18 +45,30 @@ flowchart TD
 
 | TF | Role | Source |
 | --- | --- | --- |
-| 4h | macro veto | `Hour4` ingest (or aggregated from `Min60`) |
-| 1h | primary trend group | `Min60` |
-| 15m | setup, volume, momentum, execution reference | `Min15` |
-| 5m / 1m | not required in v1 | not ingested by the worker |
+| `htf_timeframe` (default 4h) | macro direction | native `Hour4` or aggregated from `Min60` |
+| `trend_timeframe` (default 1h) | continuation stack **or** consolidation, see archetypes | native interval (e.g. `Min60`, `Min15`) |
+| `timeframe` entry (default 15m) | setup, volume, momentum, pullback-to-EMA | native interval (e.g. `Min15`, `Min1`) |
 
-Missing 4h or 1h data is a **hard fail** (`... unavailable`), never a guessed trend.
+`analyze_timeframes()` scores every kline interval present on the snapshot (`Min1`/`Min15`/`Hour4` included). Missing HTF or trend-TF data is a **hard fail** (`... unavailable`), never a guessed trend.
+
+## Archetypes (`trend_timeframe_regime`)
+
+One function, two middle-TF requirements. Catalog / `evaluate_all` `config_override` / `ReplayIn.config` / `STORE.custom_strategies` all pass the same `cfg` dict.
+
+| Value | Default | Layer 2 hard gate | Typical stack |
+| --- | --- | --- | --- |
+| `AGREE_WITH_HTF` | yes | HTF not opposing; trend-TF `EMA{ema_fast}` vs `EMA{ema_slow}` and `EMA_slope` stacked with that direction | 4h trend, 1h trend, 15m breakout or pullback |
+| `RANGE` | no | HTF is `TREND_UP` or `TREND_DOWN`; trend TF is `RANGE`. Direction = HTF. Trend-TF EMA stack is **not** used (a range is usually flat). | 4h trend, 15m range, 1m pullback to `EMA{pullback_ema}` |
+
+`disabled_regimes` still applies to **entry-TF** `primaryRegime` (from `compute_features` on the entry series), not to the trend TF. A 1m pullback inside a 15m range can still be `TREND_UP` on the 1m; if the entry TF itself is `RANGE`, keep `RANGE` out of `disabled_regimes` for that variant.
+
+**PULLBACK** uses `values[f"EMA{pullback_ema}"]` on the **entry** snapshot (full `compute_features()`, including `EMA60`). Period 60 needs no special case. `mtf.CARRY_VALUES` does not need EMA60 — that subset is only the trend-group stack on higher TFs.
 
 ## Feature groups (7 groups, one vote each)
 
 | Group | Cap | Inputs (all already computed) |
 | --- | --- | --- |
-| Trend | 25 | 4h `ema_trend`, entry-TF trend, 1h `EMA50` vs `EMA200`, 1h `EMA_slope` |
+| Trend | 25 | HTF `ema_trend`; trend-TF `EMA50`/`EMA200`/`EMA_slope` **or** RANGE; entry-TF trend |
 | Structure | 25 | `range_high_N` / `range_low_N`, `EMA21`, `ATR`, bar close direction |
 | Volume | 15 | `relative_volume`, `volume_rel_prev` |
 | Momentum | 15 | `RSI`, `RSI_slope` |
@@ -84,8 +96,8 @@ Rejected for v1 (not available, redundant, or unexplainable at low cost): VWAP, 
 2. Spread: `spread_percentage <= max_spread_percentage`
    (rules 1b and 2 are only evaluated when an order book is present; see "No order book" below)
 3. Volatility: `volatility_class` not in `blocked_volatility_classes`
-4. 4h available and not opposing (LONG: not `TREND_DOWN`)
-5. 1h trend group aligned (LONG: `EMA50 > EMA200` and `EMA_slope > 0`)
+4. HTF available and not opposing (LONG: not `TREND_DOWN`). `RANGE` archetype: HTF must be `TREND_UP` or `TREND_DOWN`
+5. `AGREE_WITH_HTF`: trend-TF EMA stack aligned (LONG: `EMA50 > EMA200` and `EMA_slope > 0`). `RANGE`: trend TF `ema_trend == RANGE`
 6. Entry-TF regime not opposing and not in `disabled_regimes`
 7. A structural setup exists (breakout **or** pullback)
 8. Volume confirmation for the chosen setup
@@ -121,7 +133,7 @@ Without this, one unavailable input would have silently muted the whole strategy
 
 **BREAKOUT (LONG).** `close > range_high_N` (N = `breakout_lookback` ∈ {10, 20, 50}), bar closed up, `relative_volume >= min_relative_volume`. Setup reference = the broken level. SHORT mirrors with `range_low_N`.
 
-**PULLBACK (LONG).** 1h/4h trend up, `|close - EMA21| / ATR <= pullback_tolerance_atr`, structure intact (`low > range_low_10`), continuation bar (closed up and `RSI_slope >= 0`), and volume expansion `relative_volume >= volume_rel_prev * pullback_reentry_vol_mult`. Setup reference = `EMA21`. SHORT mirrors.
+**PULLBACK (LONG).** HTF trend up (and, unless `trend_timeframe_regime=RANGE`, trend TF stacked with it), `|close - EMA{pullback_ema}| / ATR <= pullback_tolerance_atr` (default EMA21; set `pullback_ema` to 60 for EMA60), structure intact (`low > range_low_10`), continuation bar (closed up and `RSI_slope >= 0`), and volume expansion `relative_volume >= volume_rel_prev * pullback_reentry_vol_mult`. Setup reference = that EMA. SHORT mirrors.
 
 `setup_mode`: `auto` (breakout first, then pullback), `breakout`, or `pullback`.
 
@@ -189,6 +201,7 @@ When the position-management engine from `docs/position-management/` lands, the 
 | --- | --- | --- |
 | TREND | `htf_timeframe` | `4h` |
 | | `trend_timeframe` | `1h` |
+| | `trend_timeframe_regime` | `AGREE_WITH_HTF` (`RANGE` = HTF trend + middle TF consolidating) |
 | | `timeframe` (entry) | `15m` |
 | STRUCTURE | `setup_mode` | `auto` |
 | | `breakout_lookback` | `20` |
@@ -269,7 +282,7 @@ Existing metrics already label by strategy: `signals_generated{strategy="mtf_tre
 | --- | --- |
 | `app/trading/features.py` | `RSI_slope`, `volume_rel_prev`, `range_high/low_10/20/50`; version `technical:v1.5` |
 | `app/trading/mtf.py` | `perTimeframeValues` (small numeric subset per timeframe) |
-| `app/trading/strategies.py` | `mtf_trend_continuation` (one function, both directions) + catalog entry |
+| `app/trading/strategies.py` | `mtf_trend_continuation` (one function, both directions, `trend_timeframe_regime`) + catalog `continuation:v1.2` |
 | `app/trading/risk.py` | `geometry_from_stop` |
 | `app/trading/signals.py` | honor `geometry` / `lifecyclePolicy` hints, carry strategy extras |
 | `app/trading/pipeline.py` | optional `btc_context` attached to the snapshot |

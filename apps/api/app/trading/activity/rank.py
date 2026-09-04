@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from app.trading.activity.schema import ACTIVITY_TFS, BOARDS
 
@@ -38,6 +38,20 @@ def _comp_score(row: dict[str, Any], board: str) -> float | None:
     return c.get("score")
 
 
+def _universe(store: Any) -> list[tuple[str, dict[str, Any]]]:
+    """Full scan universe: the detailed top-N board plus the lightweight full-coverage scan
+    tier for everything the detailed board's Redis trim leaves out — same pattern as
+    app/trading/vol_expansion/rank.py::_universe(). Prefers the detailed row when a symbol has
+    both, so existing detailed-tier consumers see no change."""
+    detailed = store.activity or {}
+    scan = getattr(store, "activity_scan", None) or {}
+    if not scan:
+        return list(detailed.items())
+    out = list(detailed.items())
+    out.extend((sym, per) for sym, per in scan.items() if sym not in detailed)
+    return out
+
+
 def liquid_enough(row: dict[str, Any], preset: str) -> bool:
     if preset in ("", "ALL", "all"):
         return True
@@ -59,12 +73,13 @@ def rank_board(
     state: str | None = None,
     session: str | None = None,
     sort: str | None = None,
+    dir: Literal["asc", "desc"] = "desc",
     limit: int = 80,
 ) -> list[dict[str, Any]]:
     tf = timeframe if timeframe in ACTIVITY_TFS else "15m"
     board = board if board in BOARDS else "activity"
     rows: list[dict[str, Any]] = []
-    for _sym, per in (store.activity or {}).items():
+    for _sym, per in _universe(store):
         row = per.get(tf)
         if not row:
             continue
@@ -102,7 +117,7 @@ def rank_board(
             return 1.0 if r.get("liquidityOk") else 0.0
         return float(_comp_score(r, board) or r.get("activityScore") or 0)
 
-    rows.sort(key=sort_val, reverse=True)
+    rows.sort(key=sort_val, reverse=(dir != "asc"))
     out = []
     for i, r in enumerate(rows[:limit], start=1):
         item = dict(r)

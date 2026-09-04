@@ -250,9 +250,11 @@ export function SignalPriceChart({
         ema9: flags.ema9,
         ema21: flags.ema21,
         ema50: flags.ema50,
+        ema60: flags.ema60,
         ema200: flags.ema200,
         sma20: flags.sma20,
         sma50: flags.sma50,
+        sma60: flags.sma60,
       }),
     [candles, flags]
   );

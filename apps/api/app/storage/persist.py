@@ -79,7 +79,10 @@ class Persistence:
         "volatilityAcceleration",
         "directionalEfficiency",
         "volumeRatio",
+        "atrPercentage",
         "oiChange",
+        "keyMaTestAtr",
+        "keyMaTestRole",
         "signalScore",
         "signalState",
         "direction",
@@ -92,6 +95,50 @@ class Persistence:
 
         flat = flatten(row)
         return {k: flat.get(k) for k in self._SCAN_FIELDS}
+
+    # Same lean-sortable-subset idea as _SCAN_FIELDS, for the /market aggregating endpoint's
+    # activity and flow lenses (see app/trading/activity/rank.py and flow/rank.py::_universe).
+    _ACTIVITY_SCAN_FIELDS = (
+        "symbol",
+        "timeframe",
+        "activityScore",
+        "state",
+        "direction",
+        "category",
+        "movementPct",
+        "relativeVolume",
+        "volatilityRatio",
+        "oiChange",
+        "activityAcceleration",
+        "activityBreakout",
+        "pattern",
+        "coverage",
+        "highActivityHighRisk",
+        "liquidityOk",
+        "relativePercentile",
+    )
+    _FLOW_SCAN_FIELDS = (
+        "symbol",
+        "timeframe",
+        "capitalFlowScore",
+        "confidence",
+        "flowState",
+        "flowBias",
+        "relativeVolume",
+        "oiChange",
+        "leveragePressure",
+        "leverageScore",
+        "dataQuality",
+        "chaseRisk",
+        "priceOiHypothesis",
+        "coverage",
+    )
+
+    def _activity_scan_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        return {k: row.get(k) for k in self._ACTIVITY_SCAN_FIELDS}
+
+    def _flow_scan_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        return {k: row.get(k) for k in self._FLOW_SCAN_FIELDS}
 
     def _vol_expansion_payload(self, store: Any) -> dict[str, Any]:
         """Split vol-expansion for Redis into two tiers so the API process (which only ever
@@ -127,6 +174,57 @@ class Persistence:
             "volExpOiPrev": {k: v for k, v in (getattr(store, "vol_exp_oi_prev", None) or {}).items() if k in trimmed},
             "volExpOiHist": trimmed_hist,
         }
+
+    def _activity_payload(self, store: Any) -> dict[str, Any]:
+        """Same two-tier split as _vol_expansion_payload(), for activity — see that method's
+        docstring. detailed tier trimmed by activityScore (was an arbitrary dict-order slice
+        before this fix); activityScan carries the full universe for rank_board()/the /market
+        endpoint to sort/filter over."""
+        _, max_activity = self._cache_limits()
+        act = getattr(store, "activity", None) or {}
+
+        def _score(item: tuple[str, dict[str, Any]]) -> float:
+            per = item[1]
+            row = per.get("15m") or next(iter(per.values()), {})
+            return float(row.get("activityScore") or 0)
+
+        trimmed = dict(sorted(act.items(), key=_score, reverse=True)[:max_activity])
+        scan = {sym: {tf: self._activity_scan_row(row) for tf, row in per.items()} for sym, per in act.items()}
+        return {"activity": trimmed, "activityScan": scan}
+
+    def _flow_payload(self, store: Any) -> dict[str, Any]:
+        """Same two-tier split as _vol_expansion_payload(), for flow — see that method's
+        docstring. detailed tier trimmed by capitalFlowScore; flowScan carries the full
+        universe."""
+        _, max_activity = self._cache_limits()
+        fl = getattr(store, "flow", None) or {}
+
+        def _score(item: tuple[str, dict[str, Any]]) -> float:
+            per = item[1]
+            row = per.get("15m") or next(iter(per.values()), {})
+            return float(row.get("capitalFlowScore") or 0)
+
+        trimmed = dict(sorted(fl.items(), key=_score, reverse=True)[:max_activity])
+        scan = {sym: {tf: self._flow_scan_row(row) for tf, row in per.items()} for sym, per in fl.items()}
+        return {"flow": trimmed, "flowScan": scan}
+
+    def _apply_activity_flow_scan(self, store: Any, trading: dict[str, Any]) -> None:
+        # Additive tiers — same graceful-missing-key handling as _apply_vol_expansion: absent
+        # on a stale/older cached blob is just "no scan data yet," not an error.
+        a_scan = trading.get("activityScan")
+        if isinstance(a_scan, dict) and a_scan:
+            if not hasattr(store, "activity_scan"):
+                store.activity_scan = {}
+            for sym, per in a_scan.items():
+                if isinstance(per, dict):
+                    store.activity_scan.setdefault(str(sym), {}).update(per)
+        f_scan = trading.get("flowScan")
+        if isinstance(f_scan, dict) and f_scan:
+            if not hasattr(store, "flow_scan"):
+                store.flow_scan = {}
+            for sym, per in f_scan.items():
+                if isinstance(per, dict):
+                    store.flow_scan.setdefault(str(sym), {}).update(per)
 
     def _apply_vol_expansion(self, store: Any, trading: dict[str, Any]) -> None:
         ve = trading.get("volExpansion")
@@ -183,8 +281,8 @@ class Persistence:
                 "newsReactions": list(getattr(store, "news_reactions", None) or [])[-30:],
                 "newsMetrics": dict(getattr(store, "news_metrics", None) or {}),
                 "aiUsage": store.ai_usage,
-                "activity": dict(list((store.activity or {}).items())[:max_activity]),
-                "flow": dict(list((store.flow or {}).items())[:max_activity]),
+                **self._activity_payload(store),
+                **self._flow_payload(store),
                 "flowEvents": list(getattr(store, "flow_events", None) or [])[:max_activity],
                 "symbolAdmission": dict(getattr(store, "symbol_admission", None) or {}),
                 "trafficRollup": dict(getattr(store, "traffic_rollup", None) or {}),
@@ -268,6 +366,7 @@ class Persistence:
                 # key, never blanket-replace, or each side's hydrate would erase the other's local counts.
                 STORE.traffic_rollup.update(trading["trafficRollup"])
             self._apply_vol_expansion(STORE, trading)
+            self._apply_activity_flow_scan(STORE, trading)
         return n
 
     def insert_tickers(self, rows: list[dict[str, Any]], ts_ms: int) -> None:

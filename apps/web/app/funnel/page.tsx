@@ -186,7 +186,7 @@ export default function FunnelPage() {
         <p style={{ color: "var(--muted)" }}>Click &quot;Run funnel&quot; to compute the cascade against the current universe.</p>
       )}
       <p style={{ marginTop: "var(--space-16)" }}>
-        <Link href="/activity">← Activity</Link>
+        <Link href="/market">← Market</Link>
       </p>
     </main>
   );

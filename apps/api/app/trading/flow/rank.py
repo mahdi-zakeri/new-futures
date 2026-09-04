@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from app.trading.flow.schema import BOARDS, FLOW_TFS
+
+
+def _universe(store: Any) -> list[tuple[str, dict[str, Any]]]:
+    """Full scan universe: the detailed top-N board plus the lightweight full-coverage scan
+    tier for everything the detailed board's Redis trim leaves out — same pattern as
+    app/trading/vol_expansion/rank.py::_universe(). Prefers the detailed row when a symbol has
+    both, so existing detailed-tier consumers see no change."""
+    detailed = store.flow or {}
+    scan = getattr(store, "flow_scan", None) or {}
+    if not scan:
+        return list(detailed.items())
+    out = list(detailed.items())
+    out.extend((sym, per) for sym, per in scan.items() if sym not in detailed)
+    return out
 
 
 def rank_board(
@@ -12,12 +26,13 @@ def rank_board(
     *,
     timeframe: str = "15m",
     board: str = "flow",
+    dir: Literal["asc", "desc"] = "desc",
     limit: int = 80,
 ) -> list[dict[str, Any]]:
     tf = timeframe if timeframe in FLOW_TFS else "15m"
     board = board if board in BOARDS else "flow"
     rows: list[dict[str, Any]] = []
-    for _sym, per in (store.flow or {}).items():
+    for _sym, per in _universe(store):
         row = per.get(tf)
         if not row or row.get("capitalFlowScore") is None:
             continue
@@ -53,7 +68,7 @@ def rank_board(
             return float(r.get("capitalFlowScore") or 0)
         return float(r.get("confidence") or 0)
 
-    rows.sort(key=key, reverse=True)
+    rows.sort(key=key, reverse=(dir != "asc"))
     out = []
     for i, r in enumerate(rows[:limit], start=1):
         item = dict(r)

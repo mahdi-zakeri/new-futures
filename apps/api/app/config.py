@@ -117,6 +117,16 @@ class Settings(BaseSettings):
     activity_max_spread_bps: float = 50.0
     activity_history_bars: int = 200
 
+    # Key moving-average support/resistance test (compute_features::key_ma_test).
+    # ATR-normalized distance, same approach as strategies.pullback_ema's pb_dist_atr —
+    # not a strategy/funnel gate, a filterable/sortable feature dimension only (no
+    # validated predictive evidence yet for "MA test" as a decision signal).
+    # EMA9/EMA21/SMA20 are deliberately excluded from the default — too fast-moving to
+    # act as a meaningful S/R level (price crosses them routinely, not "tests" them).
+    key_ma_periods: str = "EMA50,EMA60,EMA200,SMA60"
+    key_ma_test_atr: float = 0.5
+    key_ma_test_lookback_bars: int = 5
+
     # Online data policy — master switch. Feature enabled ≠ online allowed.
     online_data_enabled: bool = True
     online_data_mode: str = "full"  # offline | cached | selective | full
@@ -159,6 +169,10 @@ class Settings(BaseSettings):
     @property
     def ingest_kline_interval_list(self) -> list[str]:
         return [x.strip() for x in self.ingest_kline_intervals.split(",") if x.strip()]
+
+    @property
+    def key_ma_period_list(self) -> list[str]:
+        return [x.strip().upper() for x in self.key_ma_periods.split(",") if x.strip()]
 
     @property
     def cors_origin_list(self) -> list[str]:

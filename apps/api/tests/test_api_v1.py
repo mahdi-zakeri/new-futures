@@ -47,7 +47,12 @@ def test_api_v1_markets_and_metrics():
         assert "My Favorites" in wl.json()["items"]
         ov = client.get("/api/v1/trading/overview")
         assert ov.status_code == 200
-        assert ov.json()["provider"] == "RuleBasedIntelligenceProvider"
+        body_ov = ov.json()
+        assert body_ov["provider"] == "RuleBasedIntelligenceProvider"
+        assert "totalVolume24hUsdt" in body_ov
+        assert "tickerCount" in body_ov
+        assert body_ov["tickerCount"] >= 1
+        assert body_ov["totalVolume24hUsdt"] >= 4e7
         st = client.get("/api/v1/trading/strategies")
         assert any(x["id"] == "momentum_breakout_long" for x in st.json()["items"])
         se = client.get("/api/v1/trading/sessions")

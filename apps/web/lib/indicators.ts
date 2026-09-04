@@ -22,9 +22,11 @@ const SERIES_ALPHA: Record<string, number> = {
   EMA9: 1,
   EMA21: 0.75,
   EMA50: 0.55,
+  EMA60: 0.5,
   EMA200: 0.35,
   SMA20: 0.65,
   SMA50: 0.45,
+  SMA60: 0.4,
 };
 
 export function sma(values: number[], period: number): (number | null)[] {
@@ -61,7 +63,16 @@ export function ema(values: number[], period: number): (number | null)[] {
 
 export function movingAverages(
   candles: Candle[],
-  enabled: { ema9?: boolean; ema21?: boolean; ema50?: boolean; ema200?: boolean; sma20?: boolean; sma50?: boolean }
+  enabled: {
+    ema9?: boolean;
+    ema21?: boolean;
+    ema50?: boolean;
+    ema60?: boolean;
+    ema200?: boolean;
+    sma20?: boolean;
+    sma50?: boolean;
+    sma60?: boolean;
+  }
 ): OverlaySeries[] {
   const closes = candles.map((c) => c.c);
   const rows: OverlaySeries[] = [];
@@ -76,9 +87,11 @@ export function movingAverages(
   add("EMA9", enabled.ema9, "ema", 9);
   add("EMA21", enabled.ema21, "ema", 21);
   add("EMA50", enabled.ema50, "ema", 50);
+  add("EMA60", enabled.ema60, "ema", 60);
   add("EMA200", enabled.ema200, "ema", 200);
   add("SMA20", enabled.sma20, "sma", 20);
   add("SMA50", enabled.sma50, "sma", 50);
+  add("SMA60", enabled.sma60, "sma", 60);
   return rows;
 }
 

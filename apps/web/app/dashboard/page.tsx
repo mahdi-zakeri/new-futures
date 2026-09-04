@@ -25,6 +25,8 @@ type Overview = {
   signalsActive?: number;
   paperEquity?: number;
   provider?: string;
+  totalVolume24hUsdt?: number;
+  tickerCount?: number;
 };
 
 export default function DashboardPage() {
@@ -67,7 +69,14 @@ export default function DashboardPage() {
         </p>
       </div>
       <div className="kpis kpis6">
-        <MetricCard primary label="Universe" value={fmtScore(sum?.universe ?? 0)} context="scored symbols" />
+        <MetricCard
+          primary
+          label="Exchange volume (24h, USDT)"
+          value={ov?.totalVolume24hUsdt != null ? fmtUsd(ov.totalVolume24hUsdt) : "—"}
+          context={ov?.tickerCount != null ? `based on ${ov.tickerCount} symbols` : undefined}
+          title="Sum of exchange-reported amount24 (USDT notional) across STORE tickers. Rolling 24h, refreshed with overview — not an instantaneous tape."
+        />
+        <MetricCard label="Universe" value={fmtScore(sum?.universe ?? 0)} context="scored symbols" />
         <MetricCard label="High volatility" value={fmtScore(sum?.unusualCount ?? 0)} />
         <MetricCard label="Breakouts" value={fmtScore(sum?.breakoutCount ?? 0)} />
         <MetricCard label="Active signals" value={fmtScore(ov?.signalsActive ?? sum?.signalsActive ?? 0)} />

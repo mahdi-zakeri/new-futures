@@ -415,6 +415,39 @@ def _move_stop(position: dict[str, Any], signal: dict[str, Any], new_stop: float
     )
 
 
+def _trail_tf_key(tf: str) -> str:
+    """Map display / Ourbit interval names onto analyze_timeframes() keys (OURBIT_TO_TF)."""
+    aliases = {
+        "24h": "1d",
+        "1d": "1d",
+        "Day1": "1d",
+        "4h": "4h",
+        "Hour4": "4h",
+        "1h": "1h",
+        "Min60": "1h",
+        "15m": "15m",
+        "Min15": "15m",
+        "5m": "5m",
+        "Min5": "5m",
+        "30m": "30m",
+        "Min30": "30m",
+        "1m": "1m",
+        "Min1": "1m",
+    }
+    return aliases.get(tf, tf)
+
+
+def _atr_from_timeframe(snap: dict[str, Any] | None, tf: str) -> float:
+    """ATR already computed on this tick by analyze_timeframes → perTimeframeValues. No fetch."""
+    pack = (((snap or {}).get("mtf") or {}).get("perTimeframeValues") or {}).get(_trail_tf_key(tf)) or {}
+    raw = pack.get("ATR")
+    try:
+        v = float(raw) if raw is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+    return v if v > 0 else 0.0
+
+
 def apply_position(
     signal: dict[str, Any],
     position: dict[str, Any],
@@ -505,6 +538,8 @@ def apply_position(
     trail_ready = r_now >= policy.trail_after_R or bool(position.get("tp1Done") or position.get("tpFinalDone"))
     if trail_ready and policy.trail_kind not in ("none", "", None):
         atr = float(((snap or {}).get("values") or {}).get("ATR") or (signal.get("featuresAtSignal") or {}).get("ATR") or 0)
+        if policy.trail_atr_timeframe:
+            atr = _atr_from_timeframe(snap, str(policy.trail_atr_timeframe))
         if direction == "LONG":
             extreme_px = float(position["entry"]) + float(position.get("mfe") or 0)
         else:

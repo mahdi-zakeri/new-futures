@@ -38,9 +38,7 @@ const GROUPS: { label: string; items: [string, string][] }[] = [
   {
     label: "Tape",
     items: [
-      ["/activity", "Activity"],
-      ["/flow", "Flow"],
-      ["/vol-expansion", "Vol expansion"],
+      ["/market", "Market"],
       ["/leverage", "Leverage"],
       ["/news", "News"],
       ["/sessions", "Sessions"],

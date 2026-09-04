@@ -2,7 +2,43 @@
 
 > Rolling window of last 10 significant changes. Oldest entries removed when full.
 
-## 1. Volume features use USDT notional
+## 1. Configurable trail ATR timeframe + MTF ATR display
+- **Date**: 2026-09-04
+- **Author**: agent
+- **Files**: `apps/api/app/trading/lifecycle_policy.py`, `apps/api/app/trading/lifecycle.py`, `apps/api/app/trading/vol_expansion/engine.py`, `apps/api/app/trading/strategies.py`, `apps/web/app/vol-expansion/[symbol]/page.tsx`, `docs/trading/exit.md`
+- **What**: `trail_atr_timeframe=None` keeps today's snapshot ATR. Set to `4h`/`24h`/… to trail on `perTimeframeValues` ATR (already on the monitoring snap). `atrByTimeframe` on vol-expansion symbol detail. No policy-editing UI yet.
+
+## 2. Vol-expansion scanner ATR% column
+- **Date**: 2026-09-04
+- **Author**: agent
+- **Files**: `apps/api/app/trading/vol_expansion/engine.py`, `apps/api/app/trading/vol_expansion/rank.py`, `apps/api/app/storage/persist.py`, `apps/web/app/vol-expansion/page.tsx`, `apps/api/tests/test_vol_expansion.py`
+- **What**: Expose existing `compute_features()` `ATR_percentage` as sortable `atrPercentage`. No new ATR math.
+
+## 2. Vol-expansion sort arrow pending state
+- **Date**: 2026-09-04
+- **Author**: agent
+- **Files**: `apps/web/app/vol-expansion/page.tsx`
+- **What**: Sort arrows track applied board order, not the in-flight request. Pending column shows muted `…`; headers ignore clicks until the fetch lands.
+
+## 2. Funnel vs ungated Stage 5 research
+- **Date**: 2026-09-04
+- **Author**: agent
+- **Files**: `scripts/funnel_vs_baseline.py`, `docs/working-memory/funnel-vs-baseline-2026-09-04.md`
+- **What**: One-off A/B: Stages 1–4 then real ReplaySession vs ungated replay. Verdict TOO_THIN (Arm B N=3, Arm A N=0). Stage 3 is the binding pre-filter. No app-code change.
+
+## 2. Continuation RANGE-then-trigger archetype
+- **Date**: 2026-09-04
+- **Author**: agent
+- **Files**: `apps/api/app/trading/strategies.py`, `apps/api/tests/test_continuation.py`, `docs/strategies/mtf-trend-continuation.md`
+- **What**: `trend_timeframe_regime` (`AGREE_WITH_HTF` default / `RANGE`). Same function, no duplicate. Default output unchanged.
+
+## 2. Dashboard exchange 24h USDT volume
+- **Date**: 2026-09-04
+- **Author**: agent
+- **Files**: `apps/api/app/trading/pipeline.py`, `apps/web/app/dashboard/page.tsx`, `apps/api/tests/test_overview_volume.py`
+- **What**: Additive overview fields `totalVolume24hUsdt` / `tickerCount`. Dashboard MetricCard. Same `amount24`/`amount24h` notional. No scoring/gate change.
+
+## 2. Volume features use USDT notional
 - **Date**: 2026-09-03
 - **Author**: agent
 - **Files**: `apps/api/app/trading/features.py`, `apps/api/app/trading/vol_expansion/engine.py`, `apps/api/tests/test_relative_volume_consolidation.py`, `docs/market/market-activity.md`, `docs/market/volatility-expansion.md`, `apps/web/app/vol-expansion/[symbol]/page.tsx`

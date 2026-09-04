@@ -56,6 +56,9 @@ DEFAULT_CONTINUATION: dict[str, Any] = {
     "timeframe": "15m",
     "trend_timeframe": "1h",
     "htf_timeframe": "4h",
+    # AGREE_WITH_HTF: trend TF must share HTF direction via EMA stack + slope (today's gate).
+    # RANGE: trend TF must be consolidating; direction comes from HTF regime only.
+    "trend_timeframe_regime": "AGREE_WITH_HTF",
     # trend group (only 21/50/200 are carried per timeframe by mtf.CARRY_VALUES)
     "ema_fast": 50,
     "ema_slow": 200,
@@ -174,6 +177,9 @@ def mtf_trend_continuation(snap: dict[str, Any], cfg: dict[str, Any]) -> dict[st
 
     One function for both directions. Hard failures stop the ladder; soft failures only warn
     and lower the grouped RULE_SCORE, which is satisfied-rule strength, never P(profit).
+
+    ``trend_timeframe_regime`` selects the middle-TF archetype: AGREE_WITH_HTF (default,
+    trend TF stacked with HTF) or RANGE (HTF trend, middle TF consolidating, entry pullback).
     """
     v = snap["values"]
     mtf = snap.get("mtf") or {}
@@ -263,34 +269,61 @@ def mtf_trend_continuation(snap: dict[str, Any], cfg: dict[str, Any]) -> dict[st
     # ---- Layer 2: higher-timeframe direction (hard, one group) --------------------------
     t_htf = per.get(htf)
     trend_v = per_v.get(ttf) or {}
+    ttf_req = str(cfg.get("trend_timeframe_regime") or "AGREE_WITH_HTF")
     if t_htf is None:
         conditions["trend"] = "FAIL"
         failed.append(f"{htf} unavailable")
         return finish("LONG", hard_fail=True)
-    if not trend_v:
-        conditions["trend"] = "FAIL"
-        failed.append(f"{ttf} unavailable")
-        return finish("LONG", hard_fail=True)
-    e_fast = float(trend_v.get(f"EMA{int(cfg.get('ema_fast') or 50)}") or 0.0)
-    e_slow = float(trend_v.get(f"EMA{int(cfg.get('ema_slow') or 200)}") or 0.0)
-    slope = float(trend_v.get("EMA_slope") or 0.0)
-    long_htf = t_htf != "TREND_DOWN" and e_fast > e_slow and slope > 0
-    short_htf = t_htf != "TREND_UP" and e_fast < e_slow and slope < 0
-    if long_htf == short_htf:  # neither, or contradictory data
-        conditions["trend"] = "FAIL"
-        failed.append(f"no {ttf}/{htf} alignment ({htf} {t_htf}, slope {slope:+.4f})")
-        return finish("LONG", hard_fail=True)
-    direction = "LONG" if long_htf else "SHORT"
-    want = "TREND_UP" if direction == "LONG" else "TREND_DOWN"
-    trend_bits = [
-        1.0 if t_htf == want else 0.0,
-        1.0 if per.get(ttf) == want else 0.0,
-        1.0 if per.get(entry_tf, ema_trend(v)) == want else 0.0,
-        1.0,  # EMA stack + slope already verified as a hard gate
-    ]
-    groups["trend"] = sum(trend_bits) / len(trend_bits)
-    conditions["trend"] = "PASS"
-    passed.append(f"{htf} {t_htf}, {ttf} EMA stack + slope {slope:+.4f} -> {direction}")
+    if ttf_req == "RANGE":
+        t_mid = per.get(ttf)
+        if t_mid is None:
+            conditions["trend"] = "FAIL"
+            failed.append(f"{ttf} unavailable")
+            return finish("LONG", hard_fail=True)
+        if t_htf not in ("TREND_UP", "TREND_DOWN"):
+            conditions["trend"] = "FAIL"
+            failed.append(f"no {htf} trend ({htf} {t_htf})")
+            return finish("LONG", hard_fail=True)
+        if t_mid != "RANGE":
+            conditions["trend"] = "FAIL"
+            failed.append(f"{ttf} not RANGE ({t_mid})")
+            return finish("LONG", hard_fail=True)
+        direction = "LONG" if t_htf == "TREND_UP" else "SHORT"
+        want = "TREND_UP" if direction == "LONG" else "TREND_DOWN"
+        trend_bits = [
+            1.0 if t_htf == want else 0.0,
+            1.0 if t_mid == "RANGE" else 0.0,
+            1.0 if per.get(entry_tf, ema_trend(v)) == want else 0.0,
+            1.0,  # HTF regime already verified as a hard gate
+        ]
+        groups["trend"] = sum(trend_bits) / len(trend_bits)
+        conditions["trend"] = "PASS"
+        passed.append(f"{htf} {t_htf}, {ttf} RANGE -> {direction}")
+    else:
+        if not trend_v:
+            conditions["trend"] = "FAIL"
+            failed.append(f"{ttf} unavailable")
+            return finish("LONG", hard_fail=True)
+        e_fast = float(trend_v.get(f"EMA{int(cfg.get('ema_fast') or 50)}") or 0.0)
+        e_slow = float(trend_v.get(f"EMA{int(cfg.get('ema_slow') or 200)}") or 0.0)
+        slope = float(trend_v.get("EMA_slope") or 0.0)
+        long_htf = t_htf != "TREND_DOWN" and e_fast > e_slow and slope > 0
+        short_htf = t_htf != "TREND_UP" and e_fast < e_slow and slope < 0
+        if long_htf == short_htf:  # neither, or contradictory data
+            conditions["trend"] = "FAIL"
+            failed.append(f"no {ttf}/{htf} alignment ({htf} {t_htf}, slope {slope:+.4f})")
+            return finish("LONG", hard_fail=True)
+        direction = "LONG" if long_htf else "SHORT"
+        want = "TREND_UP" if direction == "LONG" else "TREND_DOWN"
+        trend_bits = [
+            1.0 if t_htf == want else 0.0,
+            1.0 if per.get(ttf) == want else 0.0,
+            1.0 if per.get(entry_tf, ema_trend(v)) == want else 0.0,
+            1.0,  # EMA stack + slope already verified as a hard gate
+        ]
+        groups["trend"] = sum(trend_bits) / len(trend_bits)
+        conditions["trend"] = "PASS"
+        passed.append(f"{htf} {t_htf}, {ttf} EMA stack + slope {slope:+.4f} -> {direction}")
 
     # ---- Layer 3: regime allowlist (hard) ----------------------------------------------
     regime = str(snap.get("primaryRegime") or "")
@@ -514,7 +547,7 @@ def mtf_trend_continuation(snap: dict[str, Any], cfg: dict[str, Any]) -> dict[st
 def _continuation_policy(cfg: dict[str, Any], setup: str | None) -> dict[str, Any]:
     """Lifecycle overrides carried on the signal. Keys must exist on LifecyclePolicy."""
     final_r = max(float(cfg["tp_final_r"]), 1e-9)
-    return {
+    out = {
         "entry_mode": "limit" if setup == "PULLBACK" else "stop",
         "tp1_fraction": round(float(cfg["tp1_r"]) / final_r, 4),
         "tp2_fraction": round(float(cfg["tp2_r"]) / final_r, 4),
@@ -531,6 +564,10 @@ def _continuation_policy(cfg: dict[str, Any], setup: str | None) -> dict[str, An
         "minimum_rule_score": float(cfg["valid_score"]),
         "entry_chase_atr": float(cfg["max_extension_atr"]),
     }
+    tf = cfg.get("trail_atr_timeframe")
+    if tf:
+        out["trail_atr_timeframe"] = str(tf)
+    return out
 
 
 def momentum_breakout_long(snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
@@ -743,13 +780,17 @@ def custom_builder(snap: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
         (passed if ok else failed).append(label)
         w[f"c{i}"] = 1.0 if ok else 0.0
     direction = cfg.get("direction") or "LONG"
-    return {
+    out: dict[str, Any] = {
         "pass": not failed and bool(w),
         "direction": direction,
         "confidence": _conf(w),
         "reasons": {"passed": passed, "failed": failed, "warnings": []},
         "weights": w,
     }
+    lp = cfg.get("lifecyclePolicy")
+    if isinstance(lp, dict) and lp:
+        out["lifecyclePolicy"] = dict(lp)
+    return out
 
 
 STRATEGIES: dict[str, dict[str, Any]] = {
@@ -776,7 +817,7 @@ STRATEGIES: dict[str, dict[str, Any]] = {
     "mtf_trend_continuation": {
         "id": "mtf_trend_continuation",
         "name": "MTFTrendContinuation",
-        "version": "continuation:v1.1",
+        "version": "continuation:v1.2",
         "kind": "trend_continuation",
         "direction": "BOTH",
         "config": copy.deepcopy(DEFAULT_CONTINUATION),

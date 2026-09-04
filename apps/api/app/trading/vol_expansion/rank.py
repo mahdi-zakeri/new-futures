@@ -12,6 +12,7 @@ SORT_KEYS = {
     "volatilityAcceleration",
     "directionalEfficiency",
     "volumeRatio",
+    "atrPercentage",
     "oiChange",
     "price",
     "change24h",
@@ -22,6 +23,7 @@ SORT_KEYS = {
     "change24hMtf",
     "avgAbs5m",
     "avgAbs1h",
+    "keyMaTestAtr",
 }
 
 

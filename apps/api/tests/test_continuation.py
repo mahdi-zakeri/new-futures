@@ -3,6 +3,7 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 
+import orjson
 from app.analytics.engine import Klines
 from app.trading.backtest import ablation, param_sweep, run_backtest
 from app.trading.lifecycle import TRIGGERED, WAITING_ENTRY, apply_signal, market_event
@@ -356,7 +357,7 @@ def test_catalog_registers_strategy_without_mutation():
     before = deepcopy(STRATEGIES[SID]["config"])
     rows = evaluate_all(snap(long_values()), only_ids=[SID], config_override={"min_relative_volume": 3.0})
     assert rows and rows[0]["strategyId"] == SID
-    assert rows[0]["strategyVersion"] == "continuation:v1.1"
+    assert rows[0]["strategyVersion"] == "continuation:v1.2"
     assert STRATEGIES[SID]["config"] == before
 
 
@@ -492,3 +493,75 @@ def test_param_sweep_covers_grid_values():
     rows = param_sweep("AAA_USDT", _cycles(5), SID, {"min_relative_volume": [1.3, 1.8]})
     assert [r["value"] for r in rows] == [1.3, 1.8]
     assert all(r["parameter"] == "min_relative_volume" for r in rows)
+
+
+def _dump(row: dict) -> bytes:
+    return orjson.dumps(row, option=orjson.OPT_SORT_KEYS)
+
+
+def test_omitting_trend_timeframe_regime_matches_catalog_default_byte_for_byte():
+    """Unchanged configs (no new key) must match DEFAULT_CONTINUATION including the default."""
+    s = snap(long_values())
+    catalog_cfg = cfg()
+    omitted = deepcopy(DEFAULT_CONTINUATION)
+    omitted.pop("trend_timeframe_regime", None)
+    explicit = cfg(trend_timeframe_regime="AGREE_WITH_HTF")
+    a = mtf_trend_continuation(s, catalog_cfg)
+    b = mtf_trend_continuation(s, omitted)
+    c = mtf_trend_continuation(s, explicit)
+    assert _dump(a) == _dump(b) == _dump(c)
+    assert a["pass"] is True
+
+
+def _prom_like_snap() -> dict:
+    """4h TREND_UP, 15m RANGE (flat EMA stack), 1m pullback to EMA60 — PROM_USDT-like."""
+    v = long_values(
+        close=104.55,
+        open=104.20,
+        high=104.80,
+        low=104.00,
+        EMA21=104.40,
+        EMA60=104.50,
+        ATR=2.0,
+        relative_volume=1.3,
+        volume_rel_prev=0.8,
+        range_high_20=106.0,
+        range_high_10=106.0,
+        range_high_50=106.0,
+        breakout_level=106.0,
+    )
+    s = snap(v, direction="LONG")
+    s["timeframe"] = "1m"
+    s["mtf"]["perTimeframe"] = {"1m": "TREND_UP", "15m": "RANGE", "4h": "TREND_UP"}
+    s["mtf"]["perTimeframeValues"] = {
+        "15m": {"EMA50": 104.0, "EMA200": 104.0, "EMA_slope": 0.0},
+        "4h": {"EMA50": 103.0, "EMA200": 100.0, "EMA_slope": 0.01},
+    }
+    return s
+
+
+def _prom_cfg(**over) -> dict:
+    return cfg(
+        timeframe="1m",
+        trend_timeframe="15m",
+        htf_timeframe="4h",
+        pullback_ema=60,
+        setup_mode="pullback",
+        **over,
+    )
+
+
+def test_range_then_trigger_passes_when_configured():
+    row = mtf_trend_continuation(_prom_like_snap(), _prom_cfg(trend_timeframe_regime="RANGE"))
+    assert row["pass"] is True
+    assert row["direction"] == "LONG"
+    assert row["setup"] == "PULLBACK"
+    assert row["conditions"]["trend"] == "PASS"
+    assert row["setupReference"] == 104.50
+
+
+def test_range_then_trigger_hard_fails_on_default_agree_with_htf():
+    row = mtf_trend_continuation(_prom_like_snap(), _prom_cfg())
+    assert row["pass"] is False
+    assert any("alignment" in f for f in row["reasons"]["failed"])
+    assert row["conditions"]["trend"] == "FAIL"

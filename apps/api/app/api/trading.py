@@ -115,6 +115,7 @@ async def activity_board(
     state: str | None = None,
     session: str | None = None,
     sort: str | None = None,
+    dir: Literal["asc", "desc"] = "desc",
     limit: int = 80,
     _: str = Depends(require_user),
 ):
@@ -133,9 +134,10 @@ async def activity_board(
         state=state,
         session=session,
         sort=sort,
+        dir=dir,
         limit=min(200, max(1, limit)),
     )
-    return {"items": items, "timeframe": timeframe, "board": board, "liquidity": liquidity}
+    return {"items": items, "timeframe": timeframe, "board": board, "liquidity": liquidity, "dir": dir}
 
 
 @router.get("/activity/matrix")
@@ -332,6 +334,7 @@ async def flow_board(
     request: Request,
     timeframe: str = "15m",
     board: str = "flow",
+    dir: Literal["asc", "desc"] = "desc",
     limit: int = 80,
     _: str = Depends(require_user),
 ):
@@ -340,8 +343,8 @@ async def flow_board(
         await persist.hydrate_store()
     from app.trading.flow.rank import rank_board
 
-    items = rank_board(STORE, timeframe=timeframe, board=board, limit=min(200, max(1, limit)))
-    return {"items": items, "timeframe": timeframe, "board": board, "scope": "EXCHANGE_SPECIFIC", "venue": "ourbit"}
+    items = rank_board(STORE, timeframe=timeframe, board=board, dir=dir, limit=min(200, max(1, limit)))
+    return {"items": items, "timeframe": timeframe, "board": board, "dir": dir, "scope": "EXCHANGE_SPECIFIC", "venue": "ourbit"}
 
 
 @router.get("/flow/scanner")
@@ -349,10 +352,11 @@ async def flow_scanner(
     request: Request,
     timeframe: str = "15m",
     board: str = "flow",
+    dir: Literal["asc", "desc"] = "desc",
     limit: int = 80,
     _: str = Depends(require_user),
 ):
-    return await flow_board(request, timeframe=timeframe, board=board, limit=limit)
+    return await flow_board(request, timeframe=timeframe, board=board, dir=dir, limit=limit)
 
 
 @router.get("/flow/matrix")
@@ -412,6 +416,48 @@ async def leverage_catalog(
         "tierOrder": [*TIER_ORDER, TIER_UNKNOWN],
         "note": "Exchange max-leverage category from contract metadata. Not a BUY/SELL signal.",
         **summary,
+    }
+
+
+@router.get("/market")
+async def market_board(
+    request: Request,
+    timeframe: str = "15m",
+    sort: str = "signalScore",
+    dir: Literal["asc", "desc"] = "desc",
+    min_score: float | None = None,
+    direction: str | None = None,
+    state: str | None = None,
+    q: str | None = None,
+    limit: int = 200,
+    _: str = Depends(require_user),
+):
+    """Unified Activity | Vol-Expansion | Flow board — one row per symbol, composing each
+    lens's already-computed output (see app/trading/market.py). Not a fourth scoring engine."""
+    persist = getattr(request.app.state, "persist", None)
+    if persist:
+        await persist.hydrate_store()
+    from app.trading.market import build_rows, filter_rows, sort_rows
+    from app.trading.vol_expansion.engine import ensure_vol_expansion
+
+    ensure_vol_expansion(STORE, timeframe=timeframe, limit=max(limit, 80))
+
+    rows = build_rows(STORE, timeframe=timeframe)
+    total = len(rows)
+    rows = filter_rows(rows, q=q, min_score=min_score, direction=direction, state=state)
+    rows = sort_rows(rows, sort=sort, dir=dir)
+    for i, r in enumerate(rows[:limit], 1):
+        r["rank"] = i
+    return {
+        "items": rows[:limit],
+        "timeframe": timeframe,
+        "sort": sort,
+        "dir": dir,
+        # Full merged universe (union of all three lenses) before the display `limit` — same
+        # "Showing N of M" honesty contract as /vol-expansion's `total`.
+        "total": total,
+        "updatedAt": STORE.updated_at,
+        "note": "Composed from Activity/Vol-Expansion/Flow's own scores. Not a new signal, not a BUY/SELL.",
     }
 
 

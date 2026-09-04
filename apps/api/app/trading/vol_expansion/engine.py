@@ -234,6 +234,8 @@ def score_symbol(
     else:
         ch24 = packs.get("24h", {}).get("signedChange")
 
+    key_ma_test = feat_vals.get("key_ma_test")
+
     coverage = "FULL"
     if bootstrap:
         coverage = "BOOTSTRAP"
@@ -274,10 +276,17 @@ def score_symbol(
         "avgVolume": avg_vol,
         "volumeRatio": volume_ratio_val,
         "volumeZscore": volume_z_val,
+        "atrPercentage": feat_vals.get("ATR_percentage"),
         "openInterest": float(oi) if oi is not None else None,
         "oiChange": oi_chg,
         "oiChanges": oi_changes,
         "oiRegime": oi_reg,
+        # key_ma_test: filterable/sortable dimension only (see app/trading/features.py) —
+        # deliberately not read by scoring/gates. keyMaTestAtr is the flattened |distance_atr|
+        # sort key (SORT_KEYS in rank.py); null when nothing is currently being tested.
+        "keyMaTest": key_ma_test,
+        "keyMaTestAtr": abs(key_ma_test["distance_atr"]) if key_ma_test else None,
+        "keyMaTestRole": key_ma_test["role"] if key_ma_test else None,
         "signalScore": br["score"],
         "scoreBreakdown": br["breakdown"],
         "signalState": state,
@@ -514,6 +523,39 @@ def momentum_flow_series(store: Any, symbol: str, timeframe: str = "15m") -> lis
     return out
 
 
+ATR_DISPLAY_TFS = ("5m", "15m", "1h", "4h", "24h")
+_ATR_TF_TO_OURBIT = {
+    "5m": "Min5",
+    "15m": "Min15",
+    "1h": "Min60",
+    "4h": "Hour4",
+    "24h": "Day1",
+}
+
+
+def atr_by_timeframe(store: Any, symbol: str, ts_ms: int | None = None) -> dict[str, dict[str, Any]]:
+    """ATR / ATR% per display timeframe from the same compute_features() the rest of the stack uses.
+
+    Klines come from STORE (already cached). No extra exchange fetch. Missing series → UNAVAILABLE.
+    """
+    ts = ts_ms if ts_ms is not None else int(time.time() * 1000)
+    out: dict[str, dict[str, Any]] = {}
+    for tf in ATR_DISPLAY_TFS:
+        ourbit = _ATR_TF_TO_OURBIT[tf]
+        kl = _kl(store, symbol, ourbit, ts)
+        if not kl or len(kl.close) < 15:
+            out[tf] = {"atr": None, "atrPercentage": None, "status": "UNAVAILABLE"}
+            continue
+        feat_tf = tf if tf != "24h" else "1d"
+        vals = compute_features(symbol, feat_tf, kl, ts).get("values") or {}
+        out[tf] = {
+            "atr": vals.get("ATR"),
+            "atrPercentage": vals.get("ATR_percentage"),
+            "status": "AVAILABLE",
+        }
+    return out
+
+
 def analysis_payload(store: Any, symbol: str, timeframe: str = "15m") -> dict[str, Any] | None:
     row = get_row(store, symbol, timeframe) or get_row(store, symbol, "15m")
     if not row:
@@ -540,12 +582,14 @@ def analysis_payload(store: Any, symbol: str, timeframe: str = "15m") -> dict[st
                 "setup": s.get("setup") or s.get("strategy"),
             }
         )
+    ts = int(row.get("timestamp") or row.get("lastUpdate") or time.time() * 1000)
     return {
         **row,
         "timeline": timeline_for(store, symbol, row["timeframe"]),
         "entryOverlay": entries[:10],
         "performance": performance_stub(store, symbol),
         "alertQuality": alert_quality_stub(store, symbol, row["timeframe"]),
+        "atrByTimeframe": atr_by_timeframe(store, symbol, ts),
     }
 
 
