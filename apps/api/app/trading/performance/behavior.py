@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.trading.performance.lessons import cut_winner_early, held_loser, revenge_size_reasons
+
 
 def behavior_analytics(trades: list[dict[str, Any]], min_sample: int = 8) -> dict[str, Any]:
     n = len(trades)
@@ -22,16 +24,16 @@ def behavior_analytics(trades: list[dict[str, Any]], min_sample: int = 8) -> dic
     for i in range(1, n):
         prev, cur = trades[i - 1], trades[i]
         if prev.get("win") is False:
-            pq = float(prev.get("quantity") or 0) or 1e-9
-            cq = float(cur.get("quantity") or 0)
-            if cq > pq * 1.25:
+            # Reuses lessons.py's shared revenge_size_reasons — same 25% threshold, same
+            # per-dimension counting (a trade whose size AND leverage both jump still adds 2
+            # here, matching this aggregate's historical semantics).
+            for reason in revenge_size_reasons(prev, cur):
                 revenge += 1
-                size_after_loss.append(cq / pq - 1)
-            pl = float(prev.get("leverage") or 1)
-            cl = float(cur.get("leverage") or 1)
-            if cl > pl * 1.25:
-                revenge += 1
-                lev_after_loss.append(cl / pl - 1)
+                ratio = reason["cur"] / reason["prev"] - 1
+                if reason["dimension"] == "quantity":
+                    size_after_loss.append(ratio)
+                else:
+                    lev_after_loss.append(ratio)
             pt = prev.get("exitTime")
             ct = cur.get("entryTime")
             if pt is not None and ct is not None:
@@ -39,10 +41,10 @@ def behavior_analytics(trades: list[dict[str, Any]], min_sample: int = 8) -> dic
                 if 0 <= gap < 300:
                     rapid_reentry += 1
 
-        if cur.get("win") and cur.get("maxFavorableR") and cur.get("realizedR") is not None:
-            if float(cur["maxFavorableR"]) >= 1.5 and float(cur["realizedR"]) < 0.5 * float(cur["maxFavorableR"]):
-                cut_early += 1
-        if cur.get("win") is False and cur.get("maxAdverseR") is not None and float(cur["maxAdverseR"]) >= 1.2:
+        # Reuses lessons.py's shared cut_winner_early / held_loser predicates.
+        if cut_winner_early(cur) is not None:
+            cut_early += 1
+        if held_loser(cur) is not None:
             hold_long += 1
 
     # overconfidence: after 3 wins, size/leverage up

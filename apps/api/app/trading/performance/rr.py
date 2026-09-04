@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.trading.performance.lessons import cut_winner_early, held_loser
 from app.trading.performance.metrics import _avg, _med, core_metrics
 
 
@@ -50,22 +51,11 @@ def rr_analytics(trades: list[dict[str, Any]], min_sample: int = 5) -> dict[str,
             }
         )
 
-    cut_winners = [
-        t
-        for t in trades
-        if t.get("win")
-        and t.get("maxFavorableR") is not None
-        and t.get("realizedR") is not None
-        and float(t["maxFavorableR"]) >= 1.5
-        and float(t["realizedR"]) < 0.5 * float(t["maxFavorableR"])
-    ]
-    hold_losers = [
-        t
-        for t in trades
-        if t.get("win") is False
-        and t.get("maxAdverseR") is not None
-        and float(t["maxAdverseR"]) >= 1.2
-    ]
+    # Reuses lessons.py's shared predicates (also used by behavior.py and the per-trade
+    # lesson tags) — one source of truth, so this aggregate count and any per-trade
+    # CUT_WINNER_EARLY/HELD_LOSER tag can never drift apart.
+    cut_winners = [t for t in trades if cut_winner_early(t) is not None]
+    hold_losers = [t for t in trades if held_loser(t) is not None]
 
     return {
         "sampleSize": len(trades),

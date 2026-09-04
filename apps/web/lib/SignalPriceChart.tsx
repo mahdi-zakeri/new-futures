@@ -13,7 +13,7 @@ import {
 import { ChartVolPanel } from "./ChartVolPanel";
 import { dedupeLevels, movingAverages, MTF_SR_INTERVALS, supportResistance, type SrLevel } from "./indicators";
 import { chartTheme, withAlpha } from "./chartTheme";
-import { PriceChart, type ChartMarker, type ChartRangeSelect, type SignalOverlay } from "./PriceChart";
+import { PriceChart, type ChartMarker, type ChartRangeSelect, type InitialRange, type SignalOverlay, type TradeSpan } from "./PriceChart";
 import { AiPanel, type AiContext } from "./AiPanel";
 
 const INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "8h", "1d"];
@@ -43,12 +43,21 @@ export function SignalPriceChart({
   overlay,
   loadSymbolSignals = false,
   aiContext: aiContextProp,
+  closeMarker,
+  tradeSpan,
+  initialRange,
 }: {
   symbol: string;
   timeframe?: string;
   overlay?: SignalOverlay;
   loadSymbolSignals?: boolean;
   aiContext?: AiContext | null;
+  /** A closed trade's exit point — merged into the chart's markers alongside its OPEN (overlay entry). */
+  closeMarker?: ChartMarker;
+  /** Win/loss-colored shaded band between a closed trade's open and close. */
+  tradeSpan?: TradeSpan;
+  /** Center the initial viewport on a closed trade's own window instead of the default. */
+  initialRange?: InitialRange;
 }) {
   const initial = INTERVALS.includes(String(timeframe || "")) ? String(timeframe) : "15m";
   const [iv, setIv] = useState(initial);
@@ -300,13 +309,12 @@ export function SignalPriceChart({
     return out;
   }, [insight, showVeMarkers]);
 
-  const visibleMarkers = useMemo(
-    () =>
-      [...aiMarkers, ...actMarkers, ...flowMarkers, ...veMarkers].filter(
-        (m) => m.kind === "VOL_EXPANSION" || aiKinds[(m as ChartMarker & { kind?: string }).kind as keyof typeof aiKinds] !== false
-      ),
-    [aiMarkers, actMarkers, flowMarkers, veMarkers, aiKinds]
-  );
+  const visibleMarkers = useMemo(() => {
+    const filtered = [...aiMarkers, ...actMarkers, ...flowMarkers, ...veMarkers].filter(
+      (m) => m.kind === "VOL_EXPANSION" || aiKinds[(m as ChartMarker & { kind?: string }).kind as keyof typeof aiKinds] !== false
+    );
+    return closeMarker ? [...filtered, closeMarker] : filtered;
+  }, [aiMarkers, actMarkers, flowMarkers, veMarkers, aiKinds, closeMarker]);
 
   return (
     <>
@@ -368,6 +376,8 @@ export function SignalPriceChart({
         srLevels={srLevels}
         markers={visibleMarkers}
         onRangeSelect={onRangeSelect}
+        tradeSpan={tradeSpan}
+        initialRange={initialRange}
       />
     </section>
     <ChartVolPanel

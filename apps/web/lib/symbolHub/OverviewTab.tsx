@@ -2,13 +2,92 @@
 
 import { useEffect, useState } from "react";
 import { api, IntelRow, ourbitExchangeUrl } from "@/lib/api";
+import { chartTheme } from "@/lib/chartTheme";
 import { SignalPriceChart } from "@/lib/SignalPriceChart";
+import type { ChartMarker, InitialRange, SignalOverlay, TradeSpan } from "@/lib/PriceChart";
 import { ErrorState, LoadingSkeleton } from "@/lib/ui/States";
 
-export function OverviewTab({ symbol }: { symbol: string }) {
+type TradeRow = {
+  id?: string;
+  symbol?: string;
+  direction?: string;
+  entryPrice?: number;
+  exitPrice?: number;
+  entryTime?: number | null;
+  exitTime?: number | null;
+  stopLoss?: number | null;
+  win?: boolean | null;
+};
+
+/** duration in seconds -> candle interval, coarser for longer-held trades so the fetched
+ * window isn't an unreasonable number of 1m bars. */
+function timeframeForDuration(durationSec: number | null): string {
+  if (durationSec == null) return "15m";
+  if (durationSec <= 5 * 60) return "1m";
+  if (durationSec <= 2 * 3600) return "5m";
+  if (durationSec <= 12 * 3600) return "15m";
+  if (durationSec <= 3 * 24 * 3600) return "1h";
+  return "4h";
+}
+
+function useTradeOverlay(symbol: string, tradeId: string | undefined) {
+  const [trade, setTrade] = useState<TradeRow | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (!tradeId) {
+      setTrade(null);
+      setLoading(false);
+      return;
+    }
+    setErr("");
+    setLoading(true);
+    const source = tradeId.startsWith("ourbit_") ? "live" : "paper";
+    api<{ items: TradeRow[] }>(`/api/v1/trading/performance/trades?source=${source}&symbol=${symbol}&limit=500`)
+      .then((r) => {
+        const found = (r.items || []).find((t) => t.id === tradeId);
+        if (found) setTrade(found);
+        else setErr(`Trade ${tradeId} not found for ${symbol} (${source}).`);
+      })
+      .catch((e) => setErr(e.message))
+      .finally(() => setLoading(false));
+  }, [symbol, tradeId]);
+
+  if (!trade || trade.entryTime == null || trade.exitTime == null) {
+    return { overlay: undefined, closeMarker: undefined, tradeSpan: undefined, initialRange: undefined, timeframe: undefined, loading, err };
+  }
+
+  const t = chartTheme();
+  const win = trade.win ?? null;
+  const overlay: SignalOverlay = {
+    id: trade.id,
+    direction: trade.direction,
+    status: win === true ? "WIN" : win === false ? "LOSS" : undefined,
+    label: "Trade",
+    entry: trade.entryPrice,
+    stopLoss: trade.stopLoss ?? undefined,
+    createdAt: trade.entryTime,
+    triggerTime: trade.entryTime,
+  };
+  const closeMarker: ChartMarker = {
+    ts: trade.exitTime,
+    price: trade.exitPrice,
+    label: "CLOSE",
+    color: win === true ? t.up : win === false ? t.down : t.text,
+    shape: trade.direction === "LONG" ? "down" : "up",
+  };
+  const tradeSpan: TradeSpan = { startTs: trade.entryTime, endTs: trade.exitTime, win };
+  const initialRange: InitialRange = { startTs: trade.entryTime, endTs: trade.exitTime };
+  const durationSec = trade.exitTime - trade.entryTime;
+  return { overlay, closeMarker, tradeSpan, initialRange, timeframe: timeframeForDuration(durationSec), loading, err };
+}
+
+export function OverviewTab({ symbol, tradeId }: { symbol: string; tradeId?: string }) {
   const [row, setRow] = useState<IntelRow | null>(null);
   const [book, setBook] = useState<unknown>(null);
   const [err, setErr] = useState("");
+  const tradeOverlay = useTradeOverlay(symbol, tradeId);
 
   useEffect(() => {
     const load = () => {
@@ -29,9 +108,28 @@ export function OverviewTab({ symbol }: { symbol: string }) {
   const neg = row.reasons?.negative || [];
   const features = row.features || {};
 
+  const tradeChartReady = !tradeId || (!tradeOverlay.loading && (tradeOverlay.overlay || tradeOverlay.err));
+
   return (
     <>
-      <SignalPriceChart symbol={symbol} timeframe="15m" loadSymbolSignals />
+      {tradeId && tradeOverlay.err ? <p className="err">{tradeOverlay.err}</p> : null}
+      {tradeChartReady ? (
+        // key forces a remount per trade so SignalPriceChart's one-time-initial timeframe/iv
+        // state (and PriceChart's first-load initialRange viewport) pick up this trade's values
+        // rather than whatever an earlier trade or the no-overlay default left behind.
+        <SignalPriceChart
+          key={tradeId || "default"}
+          symbol={symbol}
+          timeframe={tradeOverlay.timeframe || "15m"}
+          loadSymbolSignals={!tradeId}
+          overlay={tradeOverlay.overlay}
+          closeMarker={tradeOverlay.closeMarker}
+          tradeSpan={tradeOverlay.tradeSpan}
+          initialRange={tradeOverlay.initialRange}
+        />
+      ) : (
+        <LoadingSkeleton />
+      )}
       <div className="grid2" style={{ marginTop: "var(--space-16)" }}>
         <section className="card">
           <h2>

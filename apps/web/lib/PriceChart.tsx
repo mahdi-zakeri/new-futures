@@ -228,6 +228,9 @@ export type ChartRangeSelect = {
   endTs: number;
 };
 
+export type TradeSpan = { startTs: number; endTs: number; win: boolean | null };
+export type InitialRange = { startTs: number; endTs: number; paddingBars?: number };
+
 export function PriceChart({
   candles,
   signals = [],
@@ -238,6 +241,8 @@ export function PriceChart({
   markers = [],
   showStory = true,
   onRangeSelect,
+  tradeSpan,
+  initialRange,
 }: {
   candles: Candle[];
   signals?: SignalOverlay[];
@@ -249,6 +254,10 @@ export function PriceChart({
   showStory?: boolean;
   /** Fired when user finishes a Range / Alt-drag time selection. */
   onRangeSelect?: (range: ChartRangeSelect) => void;
+  /** Win/loss-colored shaded band between two timestamps (a closed trade's open→close window). */
+  tradeSpan?: TradeSpan;
+  /** Center the initial viewport on this timestamp range instead of the default (most-recent-N-bars) viewport. */
+  initialRange?: InitialRange;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -286,7 +295,17 @@ export function PriceChart({
     if (n < 2) return;
     const prev = prevLenRef.current;
     if (prev < 2) {
-      setView(defaultViewport(n));
+      if (initialRange) {
+        const times = candles.map((c) => c.t);
+        const startIdx = nearestIndex(times, eventToMs(initialRange.startTs) ?? initialRange.startTs);
+        const endIdx = nearestIndex(times, eventToMs(initialRange.endTs) ?? initialRange.endTs);
+        const lo = Math.min(startIdx, endIdx);
+        const hi = Math.max(startIdx, endIdx);
+        const padding = initialRange.paddingBars ?? Math.max(20, hi - lo);
+        setView(viewportFromBarRange(n, lo - padding, hi + padding));
+      } else {
+        setView(defaultViewport(n));
+      }
     } else {
       setView((v) => {
         const stickEnd = isViewAtEnd(prev, v) || prev === n;
@@ -403,6 +422,22 @@ export function PriceChart({
       ctx.font = CHART_FONT_SM;
       ctx.textAlign = "left";
       ctx.fillText(fmtPrice(px), padL + plotW + 6, y + 3);
+    }
+
+    if (tradeSpan) {
+      const startMs = eventToMs(tradeSpan.startTs) ?? tradeSpan.startTs;
+      const endMs = eventToMs(tradeSpan.endTs) ?? tradeSpan.endTs;
+      const startI = nearestIndex(times, startMs);
+      const endI = nearestIndex(times, endMs);
+      const loI = Math.min(startI, endI);
+      const hiI = Math.max(startI, endI);
+      if (inView(loI) || inView(hiI) || (loI <= vStart && hiI >= vStart + vCount)) {
+        const x0 = xAt(localI(Math.max(loI, vStart))) - slot / 2;
+        const x1 = xAt(localI(Math.min(hiI, vStart + vCount - 1))) + slot / 2;
+        const bandColor = tradeSpan.win === true ? UP : tradeSpan.win === false ? DOWN : t.text;
+        ctx.fillStyle = withAlpha(bandColor, 0.1);
+        ctx.fillRect(x0, PAD_T, Math.max(1, x1 - x0), plotH);
+      }
     }
 
     for (const lv of srLevels) {

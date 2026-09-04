@@ -4,6 +4,12 @@ import Link from "next/link";
 import { fmtDurationSec, fmtLeverage, fmtMoney, fmtNum, fmtPrice, fmtR, fmtScore, signedClass } from "@/lib/format";
 import { formatDateTime } from "@/lib/time";
 
+export type Lesson = {
+  tag: string;
+  sentence: string;
+  values: Record<string, unknown>;
+};
+
 export type TradeView = {
   id?: string;
   symbol?: string;
@@ -23,7 +29,21 @@ export type TradeView = {
   exitReason?: string;
   entryTime?: number | null;
   exitTime?: number | null;
+  stopLoss?: number | null;
+  lessons?: Lesson[];
 };
+
+const LESSON_TONE: Record<string, string> = {
+  CUT_WINNER_EARLY: "warn",
+  HELD_LOSER: "down",
+  REVENGE_SIZE: "down",
+  POOR_PLANNED_RR: "warn",
+  CLEAN: "",
+};
+
+export function LessonChip({ tag }: { tag: string }) {
+  return <span className={`chip ${LESSON_TONE[tag] ?? ""}`}>{tag.replaceAll("_", " ")}</span>;
+}
 
 export function TradeDetail({ trade, onClose }: { trade: TradeView; onClose: () => void }) {
   const result = trade.win === true ? "WIN" : trade.win === false ? "LOSS" : "FLAT";
@@ -86,9 +106,31 @@ export function TradeDetail({ trade, onClose }: { trade: TradeView; onClose: () 
           <span>{trade.exitReason || "—"}</span>
         </div>
       </div>
+
+      {trade.lessons && trade.lessons.length ? (
+        <div style={{ marginTop: 12 }}>
+          <b style={{ fontSize: 12, color: "var(--muted)" }}>Lessons</b>
+          {trade.lessons.map((l, i) => (
+            <div key={`${l.tag}_${i}`} style={{ marginTop: 6 }}>
+              <LessonChip tag={l.tag} />
+              <p className="page-kicker" style={{ margin: "4px 0 0" }}>
+                {l.sentence}
+              </p>
+              {Object.keys(l.values).length ? (
+                <p className="page-kicker" style={{ margin: "2px 0 0" }}>
+                  {Object.entries(l.values)
+                    .map(([k, v]) => `${k}=${typeof v === "number" ? v.toFixed(2) : JSON.stringify(v)}`)
+                    .join(" · ")}
+                </p>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {trade.symbol ? (
         <p className="page-kicker" style={{ marginTop: 10 }}>
-          <Link href={`/chart?symbol=${trade.symbol}`}>Open chart →</Link>
+          <Link href={`/symbol/${trade.symbol}?tab=overview${trade.id ? `&tradeId=${trade.id}` : ""}`}>View on chart →</Link>
         </p>
       ) : null}
     </aside>

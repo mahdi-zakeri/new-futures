@@ -24,6 +24,7 @@ function SymbolHubInner({ symbol }: { symbol: string }) {
   const router = useRouter();
   const search = useSearchParams();
   const tab = search.get("tab") || "overview";
+  const tradeId = search.get("tradeId") || undefined;
 
   function selectTab(id: string) {
     router.replace(`/symbol/${symbol}?tab=${id}`, { scroll: false });
@@ -49,7 +50,7 @@ function SymbolHubInner({ symbol }: { symbol: string }) {
         ))}
       </div>
       <div style={{ marginTop: "var(--space-16)" }}>
-        {tab === "overview" ? <OverviewTab symbol={symbol} /> : null}
+        {tab === "overview" ? <OverviewTab symbol={symbol} tradeId={tradeId} /> : null}
         {tab === "vol-expansion" ? <VolExpansionTab symbol={symbol} /> : null}
         {tab === "activity" ? <ActivityTab symbol={symbol} /> : null}
         {tab === "flow" ? <FlowTab symbol={symbol} /> : null}

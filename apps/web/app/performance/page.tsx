@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { AnalyticBars } from "@/lib/AnalyticBars";
+import { DisciplineTab } from "@/lib/DisciplineTab";
 import { fmtDurationSec, fmtLeverage, fmtMoney, fmtNum, fmtPct, fmtPctSigned, fmtPrice, fmtR, fmtScore, fmtUsd, signedClass } from "@/lib/format";
 import { formatDateTime } from "@/lib/time";
 import { AlertRow } from "@/lib/ui/AlertRow";
@@ -13,7 +14,7 @@ import { InsightCard } from "@/lib/ui/InsightCard";
 import { MetricCard } from "@/lib/ui/MetricCard";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/lib/ui/States";
 import { SourceBanner, sourceLabel } from "@/lib/ui/SourceBanner";
-import { TradeDetail, type TradeView } from "@/lib/ui/TradeDetail";
+import { LessonChip, TradeDetail, type TradeView } from "@/lib/ui/TradeDetail";
 
 type Overview = {
   sampleSize?: number;
@@ -156,6 +157,16 @@ export default function PerformancePage() {
     });
   }, [trades, symbolFilter, sideFilter, resultFilter]);
 
+  const lessonCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const t of filteredTrades) {
+      for (const l of t.lessons || []) {
+        counts[l.tag] = (counts[l.tag] || 0) + 1;
+      }
+    }
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  }, [filteredTrades]);
+
   const tabs = [
     ["overview", "Overview"],
     ["alerts", "Alerts"],
@@ -166,6 +177,7 @@ export default function PerformancePage() {
     ["scorecard", "Scorecard"],
     ["trades", "Trades"],
     ["improve", "Insights"],
+    ["discipline", "Discipline"],
   ] as const;
 
   function goTrades(opts: { symbol?: string; side?: string; result?: "win" | "loss" }) {
@@ -648,6 +660,11 @@ export default function PerformancePage() {
                     </button>
                   ) : null}
                 </div>
+                {lessonCounts.length ? (
+                  <p className="page-kicker">
+                    {lessonCounts.map(([tag, count]) => `${count} ${tag}`).join(" · ")}
+                  </p>
+                ) : null}
                 {filteredTrades.length === 0 ? <EmptyState>No trades found for this filter.</EmptyState> : null}
                 <table>
                   <thead>
@@ -666,6 +683,8 @@ export default function PerformancePage() {
                       <th className="num">MAE</th>
                       <th className="num">Dur</th>
                       <th className="num">Q</th>
+                      <th>Lesson</th>
+                      <th></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -701,6 +720,21 @@ export default function PerformancePage() {
                         <td className="num">{fmtR(t.maxAdverseR)}</td>
                         <td className="num">{fmtDurationSec(t.durationSec)}</td>
                         <td className="num">{fmtScore(t.tradeQualityScore)}</td>
+                        <td>
+                          {(t.lessons || []).map((l, i) => (
+                            <LessonChip key={`${l.tag}_${i}`} tag={l.tag} />
+                          ))}
+                        </td>
+                        <td>
+                          {t.symbol ? (
+                            <Link
+                              href={`/symbol/${t.symbol}?tab=overview${t.id ? `&tradeId=${t.id}` : ""}`}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              Chart →
+                            </Link>
+                          ) : null}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -730,6 +764,8 @@ export default function PerformancePage() {
               ))}
             </section>
           ) : null}
+
+          {tab === "discipline" ? <DisciplineTab /> : null}
         </>
       ) : null}
     </main>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from typing import Any, Literal
@@ -13,11 +14,15 @@ from app.analytics.engine import Klines
 from app.observability.metrics import LAST_EVENT_TS, backtest_duration, backtests_running
 from app.online.exceptions import OnlineDeniedError
 from app.online.scope import online_scope
-from app.ourbit.rest import OurbitClient, OurbitHttpError
+from app.ourbit.rest import OurbitClient, OurbitDeniedError, OurbitHttpError
 from app.security.deps import get_client, require_user
 from app.storage.memory import STORE
 from app.trading.backtest import CONTINUATION_GRID, ablation, param_sweep, run_backtest, sensitivity, walk_forward
 from app.trading.features import TF_MAP, compute_features
+from app.trading.performance.capital_risk import fetch_contract_sizes
+from app.trading.performance.discipline import counterfactual_loss, near_miss_equity_pct, reference_stop_distance
+from app.trading.performance.ourbit_live import fetch_live_closed_trades
+import app.trading.mae_reconstruction_jobs as mae_jobs
 from app.trading.pattern_discovery_jobs import (
     DiscoveryBusy,
     DiscoveryUnavailable,
@@ -1131,6 +1136,178 @@ async def pattern_discovery_detail(job_id: str, _: str = Depends(require_user)):
     rec = get_job(job_id)
     if not rec:
         raise HTTPException(404, "pattern-discovery job not found")
+    return rec
+
+
+DISCIPLINE_WORST_N = 20
+
+
+def _latest_mae_report() -> dict[str, Any] | None:
+    """Most recent completed MAE-reconstruction job's report, if any."""
+    for item in mae_jobs.list_jobs():
+        if item.get("status") == "DONE":
+            full = mae_jobs.get_job(str(item["jobId"]))
+            if full and isinstance(full.get("report"), dict):
+                return full["report"]
+    return None
+
+
+@router.get("/performance/discipline")
+async def performance_discipline(client: OurbitClient = Depends(get_client), _: str = Depends(require_user)):
+    """Diagnostic/retrospective-only discipline analytics: stop-loss counterfactual, a
+    volatility-based reference stop, and near-miss (large-drawdown-then-win) trades. Read-only
+    history + public kline data; never touches live orders or lifecycle/strategy logic."""
+    try:
+        with online_scope("api_account", data_type="account", refresh="on_demand"):
+            trades, meta = await fetch_live_closed_trades(client)
+            contract_sizes = await fetch_contract_sizes(client)
+    except OnlineDeniedError as exc:
+        raise HTTPException(503, f"online account denied ({exc.code})") from exc
+    except OurbitDeniedError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except OurbitHttpError as exc:
+        raise HTTPException(502, "upstream error") from exc
+
+    loss_trades = [t for t in trades if t.get("stopLoss") is None and float(t.get("netPnl") or 0) < 0]
+    loss_trades.sort(key=lambda t: float(t.get("netPnl") or 0))
+    worst = loss_trades[:DISCIPLINE_WORST_N]
+
+    sem = asyncio.Semaphore(4)
+
+    async def _one(trade: dict[str, Any]) -> dict[str, Any]:
+        symbol = str(trade.get("symbol") or "")
+        entry_time_s = trade.get("entryTime")
+        size = contract_sizes.get(symbol.upper(), 1.0)
+        if entry_time_s is None:
+            ref_stop = {"available": False, "refStopPct": None, "atrPercentage": None, "basis": "missing_entry_time", "disclaimer": ""}
+        else:
+            async with sem:
+                ref_stop = await reference_stop_distance(client, symbol, float(entry_time_s))
+        cf = counterfactual_loss(trade, ref_stop, contract_size=size)
+        return {
+            "tradeId": trade.get("id"),
+            "symbol": symbol,
+            "entryTime": entry_time_s,
+            "exitTime": trade.get("exitTime"),
+            "entryPrice": trade.get("entryPrice"),
+            "exitPrice": trade.get("exitPrice"),
+            "refStop": ref_stop,
+            "counterfactual": cf,
+        }
+
+    rows = await asyncio.gather(*(_one(t) for t in worst))
+
+    actual_total = sum(float(r["counterfactual"]["actualLossCash"] or 0) for r in rows)
+    capped_total = sum(float(r["counterfactual"]["cappedLossCash"] or r["counterfactual"]["actualLossCash"] or 0) for r in rows)
+    viz1 = {
+        "worstTrades": rows,
+        "totals": {
+            "actualLossCash": round(actual_total, 6),
+            "cappedLossCash": round(capped_total, 6),
+            "avoidableCash": round(capped_total - actual_total, 6),
+        },
+        "basis": "capped_at_reference_atr_stop_cash",
+    }
+    viz2 = {
+        "worstTrades": rows,
+        "disclaimer": (
+            "Illustrative reference point only — a volatility-normalized stop distance for "
+            "this symbol at this time, derived from its own historical ATR. Not a "
+            "recommendation for any specific future trade."
+        ),
+    }
+
+    equity_now = meta.get("equityNow")
+    if equity_now is None:
+        viz3: dict[str, Any] = {
+            "available": False,
+            "reason": (
+                "Unavailable — requires the account's API key to have asset/balance read "
+                "permission enabled on Ourbit."
+            ),
+            "trades": [],
+        }
+    else:
+        mae_report = _latest_mae_report()
+        if mae_report is None:
+            viz3 = {
+                "available": False,
+                "reason": "No completed MAE-reconstruction job yet. Start one from this tab, then reload.",
+                "trades": [],
+            }
+        else:
+            results = mae_report.get("results") or {}
+            win_trades = [t for t in trades if float(t.get("netPnl") or 0) > 0]
+            near_miss_rows = []
+            for t in win_trades:
+                raw_id = str(t.get("id") or "")
+                mae_entry = results.get(raw_id)
+                if not mae_entry:
+                    continue
+                size = contract_sizes.get(str(t.get("symbol") or "").upper(), 1.0)
+                nm = near_miss_equity_pct(t, mae_entry.get("mae"), contract_size=size)
+                if not nm["available"]:
+                    continue
+                near_miss_rows.append(
+                    {
+                        "tradeId": t.get("id"),
+                        "symbol": t.get("symbol"),
+                        "entryTime": t.get("entryTime"),
+                        "exitTime": t.get("exitTime"),
+                        "netPnl": t.get("netPnl"),
+                        "maeCash": nm["maeCash"],
+                        "maeEquityPct": nm["maeEquityPct"],
+                        "equityAtTrade": t.get("equityAtTrade"),
+                        "equityBasis": nm["equityBasis"],
+                    }
+                )
+            near_miss_rows.sort(key=lambda r: float(r["maeEquityPct"] or 0), reverse=True)
+            viz3 = {"available": True, "reason": None, "trades": near_miss_rows[:DISCIPLINE_WORST_N]}
+
+    return {
+        "meta": {"tradesEvaluated": len(trades), "equityNow": equity_now, "note": meta.get("note")},
+        "stopLossCounterfactual": viz1,
+        "referenceStop": viz2,
+        "nearMissTrades": viz3,
+    }
+
+
+@router.post("/performance/mae-reconstruction")
+async def start_mae_reconstruction(client: OurbitClient = Depends(get_client), _: str = Depends(require_user)):
+    """Launch scripts/reconstruct_mae.py in a subprocess against the current live closed
+    trades. Returns immediately (RUNNING)."""
+    try:
+        with online_scope("api_account", data_type="account", refresh="on_demand"):
+            trades, _meta = await fetch_live_closed_trades(client)
+    except OnlineDeniedError as exc:
+        raise HTTPException(503, f"online account denied ({exc.code})") from exc
+    except OurbitDeniedError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except OurbitHttpError as exc:
+        raise HTTPException(502, "upstream error") from exc
+
+    try:
+        rec = await mae_jobs.start_job(trades)
+    except mae_jobs.ReconstructionBusy:
+        raise HTTPException(
+            409,
+            "An MAE-reconstruction run is already in progress. Wait for it to finish before starting another.",
+        ) from None
+    except mae_jobs.ReconstructionUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+    return {"jobId": rec["jobId"], "status": rec["status"], "startedAt": rec["startedAt"], "tradeCount": rec["tradeCount"]}
+
+
+@router.get("/performance/mae-reconstruction")
+async def list_mae_reconstruction(_: str = Depends(require_user)):
+    return {"items": mae_jobs.list_jobs()}
+
+
+@router.get("/performance/mae-reconstruction/{job_id}")
+async def mae_reconstruction_detail(job_id: str, _: str = Depends(require_user)):
+    rec = mae_jobs.get_job(job_id)
+    if not rec:
+        raise HTTPException(404, "mae-reconstruction job not found")
     return rec
 
 
