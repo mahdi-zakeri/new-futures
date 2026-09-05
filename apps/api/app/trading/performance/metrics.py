@@ -140,7 +140,22 @@ def streaks(wins: list[bool]) -> dict[str, Any]:
     return {"currentStreak": cur, "maxWinningStreak": max_win, "maxLosingStreak": max_loss}
 
 
-def core_metrics(trades: list[dict[str, Any]], initial: float = 10_000.0) -> dict[str, Any]:
+NO_BASIS_DRAWDOWN: dict[str, Any] = {
+    "currentDrawdown": None,
+    "maxDrawdown": None,
+    "avgDrawdown": None,
+    "deepest": [],
+    "recoveryFactor": None,
+    "sampleSize": 0,
+    "formula": None,
+}
+
+
+def core_metrics(trades: list[dict[str, Any]], initial: float | None = 10_000.0) -> dict[str, Any]:
+    """initial=None means no real capital basis exists (see engine.py's capital-basis chain) —
+    every capital-relative field (roi, calmar, drawdown.*, equityCurve, initialCapital,
+    finalEquity) becomes None rather than being computed against an invented number.
+    equity_curve()/drawdown_stats() are only ever called with a real float; they're unchanged."""
     n = len(trades)
     if n == 0:
         return {
@@ -202,10 +217,21 @@ def core_metrics(trades: list[dict[str, Any]], initial: float = 10_000.0) -> dic
     if wr is not None and avg_wr is not None and lr is not None and avg_lr is not None:
         expectancy_r = wr * avg_wr + lr * avg_lr
 
-    curve = equity_curve(trades, initial)
-    dd = drawdown_stats(curve)
-    max_dd = float(dd["maxDrawdown"] or 0)
-    calmar = (net / initial / max_dd) if max_dd > 1e-12 and initial > 0 else None
+    if initial is None:
+        curve = []
+        dd = dict(NO_BASIS_DRAWDOWN)
+        calmar = None
+        roi = None
+        initial_out = None
+        final_equity = None
+    else:
+        curve = equity_curve(trades, initial)
+        dd = drawdown_stats(curve)
+        max_dd = float(dd["maxDrawdown"] or 0)
+        calmar = (net / initial / max_dd) if max_dd > 1e-12 and initial > 0 else None
+        roi = net / initial if initial else None
+        initial_out = initial
+        final_equity = curve[-1]["equity"]
 
     win_flags = [bool(t.get("win")) for t in trades if t.get("win") is not None]
     sk = streaks(win_flags)
@@ -219,7 +245,7 @@ def core_metrics(trades: list[dict[str, Any]], initial: float = 10_000.0) -> dic
         "grossPnl": gross,
         "fees": fees,
         "funding": funding,
-        "roi": net / initial if initial else None,
+        "roi": roi,
         "winRate": wr,
         "lossRate": lr,
         "profitFactor": pf if pf != float("inf") else None,
@@ -246,8 +272,8 @@ def core_metrics(trades: list[dict[str, Any]], initial: float = 10_000.0) -> dic
         "drawdown": dd,
         "equityCurve": curve,
         "streaks": sk,
-        "initialCapital": initial,
-        "finalEquity": curve[-1]["equity"],
+        "initialCapital": initial_out,
+        "finalEquity": final_equity,
         "formulas": _formulas(),
     }
 
@@ -267,7 +293,7 @@ def _formulas() -> dict[str, str]:
     }
 
 
-def group_metrics(trades: list[dict[str, Any]], key_fn, initial: float = 10_000.0, min_sample: int = 5) -> list[dict[str, Any]]:
+def group_metrics(trades: list[dict[str, Any]], key_fn, initial: float | None = 10_000.0, min_sample: int = 5) -> list[dict[str, Any]]:
     buckets: dict[str, list[dict[str, Any]]] = {}
     for t in trades:
         k = key_fn(t)

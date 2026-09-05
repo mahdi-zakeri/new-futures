@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { AnalyticBars } from "@/lib/AnalyticBars";
@@ -36,11 +36,26 @@ type Overview = {
   calmar?: number | null;
   averageDurationSec?: number | null;
   streaks?: { currentStreak?: number; maxLosingStreak?: number; maxWinningStreak?: number };
-  drawdown?: { currentDrawdown?: number; maxDrawdown?: number; recoveryFactor?: number | null };
+  drawdown?: { currentDrawdown?: number | null; maxDrawdown?: number | null; recoveryFactor?: number | null };
   formulas?: Record<string, string>;
-  initialCapital?: number;
-  finalEquity?: number;
+  initialCapital?: number | null;
+  finalEquity?: number | null;
+  capitalBasis?: string | null;
 };
+
+/** Which of the 4-tier live capital-basis chain (engine.py) produced initialCapital/roi/drawdown
+ * — or "paper_default" for the paper source. Always shown, never left ambiguous. */
+const CAPITAL_BASIS_LABEL: Record<string, string> = {
+  backsolved_equity: "Based on real account equity (current balance minus closed-trade PnL).",
+  deposit_total: "Based on real transfer records into your futures wallet.",
+  user_provided: "Based on your manually entered starting capital — not exchange-verified.",
+  unavailable: "Unavailable — no real capital basis for this account yet.",
+  paper_default: "Paper simulation's configured starting capital.",
+};
+
+function capitalBasisLabel(basis?: string | null): string {
+  return (basis && CAPITAL_BASIS_LABEL[basis]) || "Capital basis unknown.";
+}
 
 type Alert = {
   kind?: string;
@@ -82,6 +97,45 @@ export default function PerformancePage() {
   const [sideFilter, setSideFilter] = useState<string | null>(null);
   const [resultFilter, setResultFilter] = useState<"win" | "loss" | null>(null);
   const [selected, setSelected] = useState<TradeView | null>(null);
+  const [capitalOverride, setCapitalOverride] = useState<number | null>(null);
+  const [capitalOverrideInput, setCapitalOverrideInput] = useState("");
+  const [capitalOverrideMsg, setCapitalOverrideMsg] = useState("");
+  const [capitalOverrideErr, setCapitalOverrideErr] = useState("");
+
+  useEffect(() => {
+    api<{ value: number | null }>("/api/v1/settings/live-capital-override")
+      .then((r) => {
+        setCapitalOverride(r.value ?? null);
+        setCapitalOverrideInput(r.value != null ? String(r.value) : "");
+      })
+      .catch(() => undefined);
+  }, []);
+
+  async function submitCapitalOverride(rawInput: string) {
+    setCapitalOverrideMsg("");
+    setCapitalOverrideErr("");
+    const trimmed = rawInput.trim();
+    const value = trimmed === "" ? null : Number(trimmed);
+    if (value != null && (!Number.isFinite(value) || value <= 0)) {
+      setCapitalOverrideErr("Enter a positive number, or clear the field to remove the override.");
+      return;
+    }
+    try {
+      const r = await api<{ value: number | null }>("/api/v1/settings/live-capital-override", {
+        method: "POST",
+        body: JSON.stringify({ value }),
+      });
+      setCapitalOverride(r.value ?? null);
+      setCapitalOverrideMsg(r.value != null ? `Saved — $${r.value.toLocaleString()} (not exchange-verified).` : "Cleared.");
+    } catch (e2) {
+      setCapitalOverrideErr((e2 as Error).message);
+    }
+  }
+
+  function saveCapitalOverride(e: FormEvent) {
+    e.preventDefault();
+    submitCapitalOverride(capitalOverrideInput);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -143,7 +197,8 @@ export default function PerformancePage() {
     maxDrawdown?: number;
     maxDailyLoss?: number;
     maxRiskPerTrade?: number;
-    initialCapital?: number;
+    initialCapital?: number | null;
+    capitalBasis?: string | null;
     minRiskReward?: number;
   };
 
@@ -280,7 +335,7 @@ export default function PerformancePage() {
                   context={`n=${ov.sampleSize ?? 0} closed`}
                   title={ov.formulas?.netPnl}
                 />
-                <MetricCard label={`${srcChip} · ROI`} value={fmtPctSigned(ov.roi)} tone={signedClass(ov.roi)} title="netPnl / initialCapital" />
+                <MetricCard label={`${srcChip} · ROI`} value={fmtPctSigned(ov.roi)} tone={signedClass(ov.roi)} title={capitalBasisLabel(ov.capitalBasis)} />
                 <MetricCard label={`${srcChip} · Win rate`} value={fmtPct(ov.winRate)} title={ov.formulas?.winRate} />
                 <MetricCard label={`${srcChip} · Profit factor`} value={fmtNum(ov.profitFactor)} title={ov.formulas?.profitFactor} />
                 <MetricCard label={`${srcChip} · Expectancy`} value={fmtMoney(ov.expectancy)} tone={signedClass(ov.expectancy)} title={ov.formulas?.expectancy} />
@@ -288,7 +343,7 @@ export default function PerformancePage() {
                   label={`${srcChip} · Max drawdown`}
                   value={fmtPct(ov.drawdown?.maxDrawdown)}
                   tone={(ov.drawdown?.maxDrawdown || 0) > 0.1 ? "down" : ""}
-                  title={ov.formulas?.drawdown}
+                  title={`${ov.formulas?.drawdown ? ov.formulas.drawdown + " — " : ""}${capitalBasisLabel(ov.capitalBasis)}`}
                 />
               </div>
 
@@ -301,7 +356,11 @@ export default function PerformancePage() {
                     tone={(ov.drawdown?.currentDrawdown || 0) > 0.05 ? "warn" : ""}
                     context={cfg.maxDrawdown != null ? `limit ${fmtPct(cfg.maxDrawdown)}` : undefined}
                   />
-                  <MetricCard label={`${srcChip} · Equity`} value={fmtUsd(openBook.equity ?? ov.finalEquity)} context={cfg.initialCapital != null ? `capital ${fmtUsd(cfg.initialCapital)}` : undefined} />
+                  <MetricCard
+                    label={`${srcChip} · Equity`}
+                    value={fmtUsd(openBook.equity ?? ov.finalEquity)}
+                    context={cfg.initialCapital != null ? `capital ${fmtUsd(cfg.initialCapital)}` : capitalBasisLabel(cfg.capitalBasis)}
+                  />
                   <MetricCard label={`${srcChip} · Open positions`} value={openBook.openCount == null ? "—" : String(openBook.openCount)} />
                   <MetricCard label={`${srcChip} · Exposure`} value={openBook.exposure == null ? "—" : fmtPct(openBook.exposure)} context="of equity" />
                   <MetricCard label={`${srcChip} · Fees (closed)`} value={fmtMoney(ov.fees)} />
@@ -309,38 +368,91 @@ export default function PerformancePage() {
                 </div>
               </section>
 
+              {source === "live" ? (
+                <section className="card" style={{ marginBottom: 12 }}>
+                  <h2>Live starting-capital override</h2>
+                  <p className="page-kicker">
+                    Used only when this account has no real capital basis (backsolved equity or deposit total) — never
+                    applied to paper. Manually entered, always labeled as not exchange-verified.
+                    {capitalOverride != null ? ` Currently set to $${capitalOverride.toLocaleString()}.` : " Not set."}
+                  </p>
+                  <form className="toolbar" onSubmit={saveCapitalOverride}>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="e.g. 5000"
+                      value={capitalOverrideInput}
+                      onChange={(e) => setCapitalOverrideInput(e.target.value)}
+                    />
+                    <button type="submit" className="primary">
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCapitalOverrideInput("");
+                        submitCapitalOverride("");
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </form>
+                  {capitalOverrideMsg ? <p className="page-kicker">{capitalOverrideMsg}</p> : null}
+                  {capitalOverrideErr ? <ErrorState>{capitalOverrideErr}</ErrorState> : null}
+                </section>
+              ) : null}
+
               <div className="grid2" style={{ marginBottom: 12 }}>
                 <section className="card">
                   <h2>{srcChip} · Equity curve</h2>
-                  <EquityCurve
-                    curve={
-                      curve.length
-                        ? curve
-                        : [{ equity: ov.finalEquity || ov.initialCapital, peak: ov.finalEquity || ov.initialCapital, drawdown: 0 }]
-                    }
-                  />
-                  <p className="page-kicker" style={{ marginTop: 8 }}>
-                    Closed-trade mark {fmtUsd(ov.finalEquity)}. Peak is high-water from the existing series. Period buttons
-                    filter points only — they do not recompute PnL.
-                  </p>
+                  {ov.capitalBasis === "unavailable" ? (
+                    <EmptyState>
+                      {capitalBasisLabel(ov.capitalBasis)} Set a manual starting-capital override below, or resolve the
+                      Ourbit API key's asset-read permission, to see an equity curve.
+                    </EmptyState>
+                  ) : (
+                    <>
+                      <EquityCurve
+                        curve={
+                          curve.length
+                            ? curve
+                            : [{ equity: ov.finalEquity ?? ov.initialCapital ?? 0, peak: ov.finalEquity ?? ov.initialCapital ?? 0, drawdown: 0 }]
+                        }
+                      />
+                      <p className="page-kicker" style={{ marginTop: 8 }}>
+                        Closed-trade mark {fmtUsd(ov.finalEquity)}. Peak is high-water from the existing series. Period
+                        buttons filter points only — they do not recompute PnL. {capitalBasisLabel(ov.capitalBasis)}
+                      </p>
+                    </>
+                  )}
                 </section>
                 <section className="card">
                   <h2>{srcChip} · Drawdown</h2>
-                  <DrawdownCurve curve={curve} />
-                  <div className="qa" style={{ marginTop: 10 }}>
-                    <div>
-                      <b>Current</b>
-                      <span>{fmtPct(ov.drawdown?.currentDrawdown ?? openBook.drawdown)}</span>
-                    </div>
-                    <div>
-                      <b>Maximum</b>
-                      <span>{fmtPct(ov.drawdown?.maxDrawdown)}</span>
-                    </div>
-                    <div>
-                      <b>Recovery factor</b>
-                      <span>{fmtNum(ov.drawdown?.recoveryFactor)}</span>
-                    </div>
-                  </div>
+                  {ov.capitalBasis === "unavailable" ? (
+                    <EmptyState>{capitalBasisLabel(ov.capitalBasis)} Drawdown % requires a real capital basis.</EmptyState>
+                  ) : (
+                    <>
+                      <DrawdownCurve curve={curve} />
+                      <div className="qa" style={{ marginTop: 10 }}>
+                        <div>
+                          <b>Current</b>
+                          <span>{fmtPct(ov.drawdown?.currentDrawdown ?? openBook.drawdown)}</span>
+                        </div>
+                        <div>
+                          <b>Maximum</b>
+                          <span>{fmtPct(ov.drawdown?.maxDrawdown)}</span>
+                        </div>
+                        <div>
+                          <b>Recovery factor</b>
+                          <span>{fmtNum(ov.drawdown?.recoveryFactor)}</span>
+                        </div>
+                      </div>
+                      <p className="page-kicker" style={{ marginTop: 8 }}>
+                        {capitalBasisLabel(ov.capitalBasis)}
+                      </p>
+                    </>
+                  )}
                 </section>
               </div>
 

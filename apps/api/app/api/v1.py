@@ -298,6 +298,29 @@ async def set_weights(body: WeightsIn, _: str = Depends(require_user)):
     return {"weights": STORE.scoring_weights}
 
 
+@router.get("/settings/live-capital-override")
+async def get_live_capital_override(request: Request, _: str = Depends(require_user)):
+    """User-entered "known starting capital" for the LIVE performance source only — tier 3 of
+    the capital-basis chain in app/trading/performance/engine.py. Never applied to paper."""
+    persist = getattr(request.app.state, "persist", None)
+    value = await persist.get_live_capital_override() if persist else None
+    return {"value": value}
+
+
+class LiveCapitalOverrideIn(BaseModel):
+    value: float | None = None
+
+
+@router.post("/settings/live-capital-override")
+async def set_live_capital_override(body: LiveCapitalOverrideIn, request: Request, _: str = Depends(require_user)):
+    if body.value is not None and body.value <= 0:
+        raise HTTPException(400, "value must be a positive number, or omitted/null to clear")
+    persist = getattr(request.app.state, "persist", None)
+    if persist:
+        await persist.set_live_capital_override(body.value)
+    return {"value": body.value}
+
+
 @router.get("/system")
 async def system_status(request: Request, _: str = Depends(require_user)):
     from app.observability.deps import ping_clickhouse, ping_postgres, ping_redis

@@ -55,6 +55,39 @@ class Persistence:
         except Exception as exc:
             log.debug("redis write skip %s", type(exc).__name__)
 
+    LIVE_CAPITAL_OVERRIDE_KEY = "intel:live_capital_override"
+
+    async def get_live_capital_override(self) -> float | None:
+        """User-entered "known starting capital" for the LIVE performance source (see
+        engine.py's capital-basis chain, tier 3). Deliberately a dedicated key with NO ttl
+        (unlike the `intel:trading` blob's ex=300) — this is user-entered config, not a
+        re-derivable cache, so it must not silently revert just because the ingest worker
+        stopped refreshing it."""
+        if not self.redis:
+            return None
+        try:
+            raw = await self.redis.get(self.LIVE_CAPITAL_OVERRIDE_KEY)
+        except Exception as exc:
+            log.debug("redis read skip %s", type(exc).__name__)
+            return None
+        if raw is None:
+            return None
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
+
+    async def set_live_capital_override(self, value: float | None) -> None:
+        if not self.redis:
+            return
+        try:
+            if value is None:
+                await self.redis.delete(self.LIVE_CAPITAL_OVERRIDE_KEY)
+            else:
+                await self.redis.set(self.LIVE_CAPITAL_OVERRIDE_KEY, str(float(value)))
+        except Exception as exc:
+            log.debug("redis write skip %s", type(exc).__name__)
+
     def _cache_limits(self) -> tuple[int, int]:
         s = self.settings
         return max(50, s.redis_cache_max_signals), max(20, s.redis_cache_max_activity_symbols)

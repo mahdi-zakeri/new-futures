@@ -173,9 +173,11 @@ def scorecard(metrics: dict[str, Any], rr: dict[str, Any], behavior: dict[str, A
     def clamp(x: float) -> float:
         return max(0.0, min(100.0, x))
 
-    # Risk management: drawdown + risk
-    max_dd = float((metrics.get("drawdown") or {}).get("maxDrawdown") or 0)
-    risk = clamp(100 - max_dd * 400)  # 25% DD → 0
+    # Risk management: drawdown + risk. `or 0` would silently turn "no real capital basis"
+    # (maxDrawdown is None — see engine.py's capitalBasis chain) into a fake perfect score, so
+    # None is checked explicitly and propagated instead.
+    raw_max_dd = (metrics.get("drawdown") or {}).get("maxDrawdown")
+    risk = None if raw_max_dd is None else clamp(100 - float(raw_max_dd) * 400)  # 25% DD → 0
 
     # RR
     avg_rr = rr.get("averagePlannedRr")
@@ -207,8 +209,9 @@ def scorecard(metrics: dict[str, Any], rr: dict[str, Any], behavior: dict[str, A
     # Drawdown control
     dd_ctrl = risk
 
+    no_basis_note = "No real capital basis available for this account (see capitalBasis) — drawdown % cannot be computed."
     cats = {
-        "riskManagement": {"score": round(risk, 1), "note": "From max drawdown on equity curve"},
+        "riskManagement": {"score": None, "note": no_basis_note} if risk is None else {"score": round(risk, 1), "note": "From max drawdown on equity curve"},
         "positionSizing": {"score": 55.0, "note": "Proxy until fuller size-vs-equity series; see behavior revenge sizing"},
         "discipline": {"score": round(discipline, 1), "note": "Fewer active behavioral flags → higher"},
         "consistency": {"score": round(consistency, 1), "note": "Blend of profit factor and win rate"},
@@ -216,12 +219,13 @@ def scorecard(metrics: dict[str, Any], rr: dict[str, Any], behavior: dict[str, A
         "exitQuality": {"score": round(exit_q, 1), "note": "Average MFE capture efficiency"},
         "riskReward": {"score": round(rr_score, 1), "note": "From average planned R:R"},
         "profitability": {"score": round(profit, 1), "note": "From expectancy vs avg win scale"},
-        "drawdownControl": {"score": round(dd_ctrl, 1), "note": "Same basis as riskManagement for now"},
+        "drawdownControl": {"score": None, "note": no_basis_note} if dd_ctrl is None else {"score": round(dd_ctrl, 1), "note": "Same basis as riskManagement for now"},
     }
-    scores = [v["score"] for v in cats.values()]
+    scored = [(k, v) for k, v in cats.items() if v["score"] is not None]
+    scores = [v["score"] for _, v in scored]
     overall = sum(scores) / len(scores) if scores else 0
-    strongest = max(cats.items(), key=lambda kv: kv[1]["score"])
-    weakest = min(cats.items(), key=lambda kv: kv[1]["score"])
+    strongest = max(scored, key=lambda kv: kv[1]["score"]) if scored else (None, None)
+    weakest = min(scored, key=lambda kv: kv[1]["score"]) if scored else (None, None)
     return {
         "overall": round(overall, 1),
         "categories": cats,

@@ -1406,7 +1406,7 @@ async def _ensure_live_closed(request: Request, *, refresh: bool = False) -> Non
     from app.online.scope import online_scope
     from app.ourbit.rest import OurbitDeniedError, OurbitHttpError
     from app.security.deps import get_client
-    from app.trading.performance.ourbit_live import fetch_live_closed_trades
+    from app.trading.performance.ourbit_live import fetch_deposit_total, fetch_live_closed_trades
 
     meta = getattr(STORE, "live_account_meta", None) or {}
     synced = float(meta.get("syncedAt") or 0)
@@ -1418,6 +1418,11 @@ async def _ensure_live_closed(request: Request, *, refresh: bool = False) -> Non
     try:
         with online_scope("api_account", data_type="account", refresh="on_demand"):
             trades, live_meta = await fetch_live_closed_trades(client)
+            # Tier-2 capital basis (see engine.py's capital-basis chain): only attempted when
+            # tier 1 (equity backsolve) is unavailable, and piggybacks on this same 45s
+            # freshness cache rather than fetching on every request.
+            if live_meta.get("initialCapitalEstimate") is None:
+                live_meta["depositTotal"] = await fetch_deposit_total(client)
     except OnlineDeniedError as exc:
         raise HTTPException(503, f"online account denied ({exc.code})") from exc
     except OurbitDeniedError as exc:
@@ -1443,14 +1448,19 @@ async def _performance_snapshot(
     if src not in ("paper", "live"):
         raise HTTPException(400, "source must be paper or live")
 
+    live_capital_override = None
     if src == "live":
         await _ensure_live_closed(request, refresh=refresh)
+        persist = getattr(request.app.state, "persist", None)
+        if persist:
+            live_capital_override = await persist.get_live_capital_override()
 
     return build_performance_snapshot(
         STORE,
         cfg=RiskConfig(),
         min_sample=int(settings.trader_min_sample_size),
         source=src,
+        live_capital_override=live_capital_override,
     )
 
 

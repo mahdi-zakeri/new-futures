@@ -248,6 +248,49 @@ async def fetch_live_closed_trades(
     return trades, meta
 
 
+_TRANSFER_OUT_MARKERS = ("out", "withdraw", "to_spot")
+
+
+async def fetch_deposit_total(client: Any) -> float | None:
+    """Real-money alternative to the equity-backsolve heuristic (initialCapitalEstimate above):
+    sum of real transfers INTO the futures wallet, via OurbitClient.transfer_record()
+    (app/ourbit/rest.py, never used anywhere in this codebase before this).
+
+    UNVERIFIED against a real successful response as of this writing: every live call made
+    during development failed with the identical error client.assets() already fails with —
+    OurbitHttpError(status=701, body="Require asset read permission!") — confirmed by calling
+    both the same way for direct comparison. So the field-name candidates below (`amount`,
+    `type`, etc.) are best-effort guesses following this file's own normalize_ourbit_history_row
+    multi-candidate-key convention, not confirmed against a real payload. This function is
+    defensive-only: it returns None on ANY exception or any response shape it doesn't
+    recognize, never raising and never fabricating a number. Re-verify once the Ourbit API
+    key's asset-read permission is fixed.
+    """
+    try:
+        raw = await client.transfer_record()
+    except Exception:
+        log.debug("transfer_record unavailable", exc_info=True)
+        return None
+    rows = unwrap_rows(raw)
+    if not rows:
+        return None
+    total = 0.0
+    seen_any = False
+    for r in rows:
+        amount = r.get("amount") or r.get("quantity") or r.get("num") or r.get("value")
+        amount_f = _f(amount)
+        if amount_f is None:
+            continue
+        kind = str(r.get("type") or r.get("transferType") or r.get("state") or "").lower()
+        if kind and any(marker in kind for marker in _TRANSFER_OUT_MARKERS):
+            continue
+        total += abs(amount_f)
+        seen_any = True
+    if not seen_any:
+        return None
+    return round(total, 6)
+
+
 def live_data_quality(trades: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any]:
     n = len(trades)
     missing_stop = sum(1 for t in trades if t.get("stopLoss") is None)

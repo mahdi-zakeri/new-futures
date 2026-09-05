@@ -23,6 +23,7 @@ def build_performance_snapshot(
     source: str = "paper",
     live_trades: list[dict[str, Any]] | None = None,
     live_meta: dict[str, Any] | None = None,
+    live_capital_override: float | None = None,
 ) -> dict[str, Any]:
     """source: paper | live. live_trades from Ourbit history_positions (read-only)."""
     _ = period
@@ -41,9 +42,20 @@ def build_performance_snapshot(
         from app.trading.performance.ourbit_live import live_data_quality
 
         dq = live_data_quality(trades, meta)
-        initial = float(meta.get("initialCapitalEstimate") or cfg.initial_capital)
-        if initial <= 0:
-            initial = float(cfg.initial_capital)
+
+        # Honest capital-basis chain — NEVER cfg.initial_capital (the paper default) as a
+        # silent fallback for live. Every consumer must know exactly which of these resolved.
+        initial_est = meta.get("initialCapitalEstimate")
+        deposit_total = meta.get("depositTotal")
+        if initial_est is not None and initial_est > 0:
+            initial, capital_basis = float(initial_est), "backsolved_equity"
+        elif deposit_total is not None and deposit_total > 0:
+            initial, capital_basis = float(deposit_total), "deposit_total"
+        elif live_capital_override is not None and live_capital_override > 0:
+            initial, capital_basis = float(live_capital_override), "user_provided"
+        else:
+            initial, capital_basis = None, "unavailable"
+
         open_book = {
             "equity": meta.get("equityNow"),
             "balance": meta.get("equityNow"),
@@ -60,6 +72,7 @@ def build_performance_snapshot(
         trades = [t for t in trades if t.get("account") != "live"]
         dq = data_quality(trades, book)
         initial = float(cfg.initial_capital)
+        capital_basis = "paper_default"
         open_book = {
             "equity": book.get("equity"),
             "balance": book.get("balance"),
@@ -73,6 +86,7 @@ def build_performance_snapshot(
         alert_book = book
 
     overview = core_metrics(trades, initial)
+    overview["capitalBasis"] = capital_basis
     rr = rr_analytics(trades, min_sample=min_sample)
     behavior = behavior_analytics(trades, min_sample=min_sample)
     alerts = build_alerts(
@@ -111,6 +125,7 @@ def build_performance_snapshot(
             "maxDailyLoss": cfg.max_daily_loss,
             "maxLeverageHint": None,
             "initialCapital": initial,
+            "capitalBasis": capital_basis,
             "minRiskReward": cfg.min_risk_reward,
         },
     }
