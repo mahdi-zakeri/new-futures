@@ -217,7 +217,29 @@ class OpenRouterProvider(AiProvider):
                 }
                 try:
                     llm = ChatOpenAI(**llm_kwargs, http_async_client=http_async_client)
-                except TypeError:
+                except TypeError as exc:
+                    # Confirmed dormant as of langchain-openai 1.6.0/openai 3.8.0 (verified live:
+                    # http_async_client IS accepted, and the exact instance passed here is the
+                    # one openai.AsyncOpenAI actually uses internally — checked via object
+                    # identity, not inferred from error behavior). Kept as a defensive guard for
+                    # a future dependency downgrade/regression: if this branch ever fires while a
+                    # proxy is configured, fail loudly rather than silently attempting a direct
+                    # connection the user never asked for and may not want (e.g. it would bypass
+                    # a required VPN/tunnel). Never silently proceeds without the proxy.
+                    if self.proxy:
+                        log.warning(
+                            "openrouter: installed ChatOpenAI(%s) rejected http_async_client (%s) — "
+                            "refusing to silently drop the configured proxy for model=%s",
+                            type(exc).__name__,
+                            exc,
+                            model,
+                        )
+                        return StructuredResult(
+                            ok=False,
+                            error=f"proxy_unsupported:{type(exc).__name__}",
+                            model=model,
+                            latency_s=time.perf_counter() - t0,
+                        )
                     llm = ChatOpenAI(**llm_kwargs)
                 structured = llm.with_structured_output(schema)
                 lc_msgs = []

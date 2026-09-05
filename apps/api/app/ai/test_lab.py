@@ -10,15 +10,19 @@ Never persist, log, or echo a submitted api key in full — see mask_key() usage
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
 
+import httpx
 from pydantic import BaseModel, Field
 
 from app.ai.context import build as build_context
 from app.ai.schemas import StructuredResult
 from app.observability import metrics as M
 from app.storage.memory import STORE
+
+log = logging.getLogger("ourbit.ai.test_lab")
 
 
 class RawTextOut(BaseModel):
@@ -86,6 +90,90 @@ def _default_payloads() -> dict[str, dict[str, Any]]:
 DEFAULT_PAYLOADS: dict[str, dict[str, Any]] = _default_payloads()
 
 
+def _connect_error_detail(exc: Exception, *, proxy_configured: bool) -> dict[str, str]:
+    """httpx's own exception hierarchy is granular enough at the connect stage to tell timeout
+    apart from refused/unreachable — but it can't tell us whether a refused/unreachable failure
+    happened talking to the proxy vs talking to openrouter.ai past the proxy, since both look
+    identical from here (a ConnectError either way). When a proxy IS configured, any connect-
+    stage failure is reported as proxy_failed (the far more likely culprit in practice — see
+    OpenRouterProvider.chat()'s own investigation-derived comment) rather than a generic
+    connection_failed, so the caller's very first instinct is "check the proxy", not "check DNS"."""
+    kind = type(exc).__name__
+    if isinstance(exc, httpx.ProxyError):
+        return {"category": "proxy_failed", "explanation": f"The configured proxy refused or reset the connection ({kind})."}
+    if isinstance(exc, (httpx.ConnectTimeout, httpx.PoolTimeout)):
+        category = "proxy_failed" if proxy_configured else "timeout"
+        where = "the configured proxy" if proxy_configured else "openrouter.ai"
+        return {"category": category, "explanation": f"Timed out connecting to {where} ({kind})."}
+    if isinstance(exc, httpx.ConnectError):
+        category = "proxy_failed" if proxy_configured else "connection_failed"
+        where = "the configured proxy" if proxy_configured else "openrouter.ai directly"
+        return {"category": category, "explanation": f"Could not establish a connection to {where} ({kind})."}
+    if isinstance(exc, httpx.TimeoutException):
+        return {"category": "timeout", "explanation": f"The request timed out ({kind})."}
+    return {"category": "unknown", "explanation": f"{kind}: {str(exc)[:300]}"}
+
+
+async def health_check(*, api_key: str, base_url: str, proxy: str = "", timeout: float = 10.0) -> dict[str, Any]:
+    """Raw, LangChain-independent connectivity check — a bare httpx GET to OpenRouter's real
+    `GET {base_url}/key` with Bearer auth, no ChatOpenAI/schema/model involved at all. This is a
+    genuine independent bisection point from OpenRouterProvider.chat()'s LangChain-wrapped path:
+    if this succeeds but chat() still fails, the problem is specific to the LangChain wrapping;
+    if this ALSO fails, the problem is real network/auth/proxy reachability, not LangChain.
+
+    Never logs or persists `api_key` — it is only ever placed in the outgoing Authorization
+    header, exactly like OpenRouterProvider.chat()'s existing handling of the same value.
+    """
+    url = f"{base_url.rstrip('/')}/key"
+    client_kwargs: dict[str, Any] = {"timeout": timeout, "follow_redirects": True}
+    if proxy:
+        client_kwargs["proxy"] = proxy
+    t0 = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            r = await client.get(url, headers={"Authorization": f"Bearer {api_key}"})
+    except Exception as exc:
+        log.warning("ai test-lab health check failed: %s", type(exc).__name__)
+        return {
+            "reachable": False,
+            "authValid": False,
+            "creditsRemaining": None,
+            "errorDetail": _connect_error_detail(exc, proxy_configured=bool(proxy)),
+            "latencyS": round(time.perf_counter() - t0, 4),
+        }
+    latency = round(time.perf_counter() - t0, 4)
+    if r.status_code == 200:
+        try:
+            data = (r.json() or {}).get("data") or {}
+        except ValueError:
+            data = {}
+        return {
+            "reachable": True,
+            "authValid": True,
+            "creditsRemaining": data.get("limit_remaining"),
+            "limit": data.get("limit"),
+            "usage": data.get("usage"),
+            "isFreeTier": data.get("is_free_tier"),
+            "errorDetail": None,
+            "latencyS": latency,
+        }
+    if r.status_code == 401:
+        return {
+            "reachable": True,
+            "authValid": False,
+            "creditsRemaining": None,
+            "errorDetail": {"category": "auth_failed", "explanation": "401 Unauthorized — the api key was rejected."},
+            "latencyS": latency,
+        }
+    return {
+        "reachable": True,
+        "authValid": False,
+        "creditsRemaining": None,
+        "errorDetail": {"category": "http_error", "explanation": f"Unexpected HTTP {r.status_code}: {r.text[:200]}"},
+        "latencyS": latency,
+    }
+
+
 _ERROR_PATTERNS: list[tuple[str, str, str]] = [
     ("AuthenticationError", "auth_failed", "The api key was rejected (invalid or revoked)."),
     ("PermissionDeniedError", "insufficient_credits", "The key is valid but lacks permission or credit for this request (e.g. out of balance)."),
@@ -93,12 +181,14 @@ _ERROR_PATTERNS: list[tuple[str, str, str]] = [
     ("RateLimitError", "rate_limited", "Rate-limited by the provider — wait and retry, or reduce request frequency."),
     ("NotFoundError", "model_not_found", "The model string was not recognized by the provider."),
     ("BadRequestError", "bad_request", "The provider rejected the request shape (often an invalid/unsupported model string)."),
+    ("InvalidRequestError", "bad_request", "The provider rejected the request shape — observed live for some task/model combinations (e.g. a model without tool-calling/structured-output support)."),
     ("ConnectionError", "connection_failed", "Could not reach the provider — check the base URL and proxy."),
     ("ProxyError", "connection_failed", "The configured proxy could not be reached."),
     ("ConnectError", "connection_failed", "Could not establish a connection — check the base URL and proxy."),
     ("ConnectTimeout", "connection_failed", "Connection attempt timed out — check the proxy/base URL."),
     ("TimeoutError", "timeout", "The request timed out waiting for a response (observed live: OpenAI SDK raises e.g. OpenAITimeoutError)."),
     ("TimeoutException", "timeout", "The request timed out waiting for a response."),
+    ("proxy_unsupported", "proxy_unsupported", "The installed ChatOpenAI version doesn't accept a custom http client — refusing to silently drop your configured proxy. Upgrade langchain-openai, or clear the proxy to test a direct connection deliberately."),
     ("langchain-missing", "langchain_missing", "The langchain-openai package is not installed in this environment."),
     ("online_denied", "online_gate_denied", "Blocked by this app's own online-data policy gate, not the provider."),
     ("schema:", "schema_validation_failed", "The provider's response didn't match the expected structured schema."),

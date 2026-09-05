@@ -13,7 +13,14 @@ from app.ai.provider import OpenRouterProvider
 from app.ai.prompts import system_prompt
 from app.ai.runtime import get_runtime
 from app.ai.tasks import TASKS
-from app.ai.test_lab import DEFAULT_PAYLOADS, RAW_MODE_SYSTEM_PROMPT, RawTextOut, classify_error, record_test_usage
+from app.ai.test_lab import (
+    DEFAULT_PAYLOADS,
+    RAW_MODE_SYSTEM_PROMPT,
+    RawTextOut,
+    classify_error,
+    health_check,
+    record_test_usage,
+)
 from app.config import get_settings
 from app.ourbit.rest import mask_key
 from app.rate_limit import limiter
@@ -285,6 +292,35 @@ async def ai_test_tasks(_: str = Depends(require_user)):
             "proxy": settings.openrouter_proxy,
             "apiKeyConfigured": bool(settings.openrouter_api_key),
         },
+    }
+
+
+class AiTestHealthIn(BaseModel):
+    apiKey: str | None = Field(default=None, description="Falls back to the configured key if blank.")
+    baseUrl: str | None = Field(default=None, description="Falls back to the configured base URL if blank.")
+    proxy: str | None = Field(default=None, description="Falls back to the configured proxy if blank.")
+
+
+@router.post("/test/health")
+@limiter.limit("20/minute")
+async def ai_test_health(request: Request, body: AiTestHealthIn, _: str = Depends(require_user)):
+    """Raw, LangChain-independent connectivity/auth check (app/ai/test_lab.py::health_check) —
+    a bare httpx GET to OpenRouter's real GET /api/v1/key, no ChatOpenAI involved at all. This
+    is a POST (not the GET the task brief suggested as an example) specifically so the api key
+    never appears in a URL query string: uvicorn's default access log records the full request
+    path+query verbatim, which would otherwise write the key straight into container logs —
+    exactly what this whole test surface is required never to do. Same non-cached-singleton
+    override pattern as /test/run: settings are read only as the fallback for a blank field."""
+    settings = get_settings()
+    effective_key = body.apiKey or settings.openrouter_api_key
+    effective_base_url = body.baseUrl or settings.openrouter_base_url
+    effective_proxy = body.proxy or settings.openrouter_proxy
+    result = await health_check(api_key=effective_key, base_url=effective_base_url, proxy=effective_proxy)
+    return {
+        **result,
+        "keyUsed": mask_key(effective_key) if effective_key else None,
+        "baseUrlUsed": effective_base_url,
+        "proxyUsed": effective_proxy or None,
     }
 
 

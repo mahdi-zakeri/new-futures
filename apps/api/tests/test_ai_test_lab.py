@@ -7,12 +7,16 @@ monkeypatched to capture what it was actually constructed/called with."""
 
 from __future__ import annotations
 
+import asyncio
+
+import httpx
 import pytest
+import respx
 from fastapi.testclient import TestClient
 
 from app.ai.provider import OpenRouterProvider
 from app.ai.schemas import StructuredResult
-from app.ai.test_lab import classify_error, record_test_usage
+from app.ai.test_lab import classify_error, health_check, record_test_usage
 from app.config import get_settings
 from app.main import app
 from app.storage.memory import STORE
@@ -203,6 +207,7 @@ def test_record_test_usage_never_touches_get_runtime_budget(monkeypatch):
         ("ProxyError", "connection_failed"),
         ("APITimeoutError", "timeout"),
         ("OpenAITimeoutError", "timeout"),  # observed live: LAN proxy hang
+        ("OpenAIInvalidRequestError", "bad_request"),  # observed live: RESEARCH_QA vs openai/gpt-4o-mini
         ("langchain-missing:no module", "langchain_missing"),
         ("schema:2", "schema_validation_failed"),
         ("unstructured", "unstructured_response"),
@@ -212,3 +217,79 @@ def test_record_test_usage_never_touches_get_runtime_budget(monkeypatch):
 )
 def test_classify_error(raw, expected_category):
     assert classify_error(raw)["category"] == expected_category
+
+
+# ---- health_check: raw, LangChain-independent GET /key — an independent bisection point from
+# the chat-based test path. respx mocks httpx at the transport level; no real network calls. ----
+
+
+@respx.mock
+def test_health_check_reachable_and_auth_valid():
+    respx.get("https://openrouter.ai/api/v1/key").mock(
+        return_value=httpx.Response(
+            200,
+            json={"data": {"label": "test", "limit": 10.0, "limit_remaining": 7.5, "usage": 2.5, "is_free_tier": False}},
+        )
+    )
+    result = asyncio.run(health_check(api_key="sk-real", base_url="https://openrouter.ai/api/v1"))
+    assert result["reachable"] is True
+    assert result["authValid"] is True
+    assert result["creditsRemaining"] == 7.5
+    assert result["limit"] == 10.0
+    assert result["errorDetail"] is None
+
+
+@respx.mock
+def test_health_check_401_is_reachable_but_auth_invalid():
+    respx.get("https://openrouter.ai/api/v1/key").mock(return_value=httpx.Response(401, json={"error": "bad key"}))
+    result = asyncio.run(health_check(api_key="sk-bad", base_url="https://openrouter.ai/api/v1"))
+    assert result["reachable"] is True
+    assert result["authValid"] is False
+    assert result["errorDetail"]["category"] == "auth_failed"
+
+
+@respx.mock
+def test_health_check_connect_error_without_proxy_is_connection_failed():
+    respx.get("https://openrouter.ai/api/v1/key").mock(side_effect=httpx.ConnectError("boom"))
+    result = asyncio.run(health_check(api_key="sk-x", base_url="https://openrouter.ai/api/v1", proxy=""))
+    assert result["reachable"] is False
+    assert result["errorDetail"]["category"] == "connection_failed"
+
+
+@respx.mock
+def test_health_check_connect_error_with_proxy_is_proxy_failed():
+    """The whole point: with a proxy configured, a connect-stage failure should read as
+    "check your proxy", not a generic unlabeled connection error."""
+    respx.get("https://openrouter.ai/api/v1/key").mock(side_effect=httpx.ConnectError("boom"))
+    result = asyncio.run(
+        health_check(api_key="sk-x", base_url="https://openrouter.ai/api/v1", proxy="http://127.0.0.1:1")
+    )
+    assert result["reachable"] is False
+    assert result["errorDetail"]["category"] == "proxy_failed"
+
+
+@respx.mock
+def test_health_check_timeout():
+    respx.get("https://openrouter.ai/api/v1/key").mock(side_effect=httpx.ConnectTimeout("boom"))
+    result = asyncio.run(health_check(api_key="sk-x", base_url="https://openrouter.ai/api/v1", proxy=""))
+    assert result["reachable"] is False
+    assert result["errorDetail"]["category"] == "timeout"
+
+
+def test_health_endpoint_masks_key_and_falls_back_to_settings(monkeypatch):
+    calls = []
+
+    async def _fake_health_check(*, api_key, base_url, proxy="", timeout=10.0):
+        calls.append({"api_key": api_key, "base_url": base_url, "proxy": proxy})
+        return {"reachable": True, "authValid": True, "creditsRemaining": 5.0, "errorDetail": None, "latencyS": 0.1}
+
+    monkeypatch.setattr("app.api.ai.health_check", _fake_health_check)
+
+    with TestClient(app) as tc:
+        r = tc.post("/api/v1/ai/test/health", json={"apiKey": "sk-super-secret-key-0000"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["keyUsed"] != "sk-super-secret-key-0000"
+    assert "sk-super-secret-key-0000" not in r.text
+    assert calls[0]["api_key"] == "sk-super-secret-key-0000"  # really used, not silently ignored
+    assert calls[0]["base_url"] == get_settings().openrouter_base_url  # blank field falls back

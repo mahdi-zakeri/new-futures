@@ -35,6 +35,20 @@ type RunResult = {
 
 type HistoryRow = RunResult & { at: number; mode: string; task?: string; model: string };
 
+type HealthResult = {
+  reachable: boolean;
+  authValid: boolean;
+  creditsRemaining?: number | null;
+  limit?: number | null;
+  usage?: number | null;
+  isFreeTier?: boolean | null;
+  errorDetail?: ErrorDetail | null;
+  latencyS?: number;
+  keyUsed?: string | null;
+  baseUrlUsed?: string;
+  proxyUsed?: string | null;
+};
+
 const MODEL_SUGGESTIONS = [
   "openai/gpt-4o-mini",
   "openai/gpt-4o",
@@ -62,6 +76,10 @@ export default function AiTestLabPage() {
   const [runErr, setRunErr] = useState("");
   const [history, setHistory] = useState<HistoryRow[]>([]);
 
+  const [healthRunning, setHealthRunning] = useState(false);
+  const [healthResult, setHealthResult] = useState<HealthResult | null>(null);
+  const [healthErr, setHealthErr] = useState("");
+
   useEffect(() => {
     api<TasksResponse>("/api/v1/ai/test/tasks")
       .then((r) => {
@@ -82,6 +100,27 @@ export default function AiTestLabPage() {
     const found = tasks.find((t) => t.id === id);
     setPayloadText(JSON.stringify(found?.defaultPayload || {}, null, 2));
     setPayloadErr("");
+  }
+
+  async function testConnection() {
+    setHealthErr("");
+    setHealthRunning(true);
+    setHealthResult(null);
+    try {
+      const r = await api<HealthResult>("/api/v1/ai/test/health", {
+        method: "POST",
+        body: JSON.stringify({
+          apiKey: apiKey.trim() || undefined,
+          baseUrl: baseUrl.trim() || undefined,
+          proxy: proxy.trim() || undefined,
+        }),
+      });
+      setHealthResult(r);
+    } catch (e) {
+      setHealthErr((e as Error).message);
+    } finally {
+      setHealthRunning(false);
+    }
   }
 
   async function run() {
@@ -182,6 +221,54 @@ export default function AiTestLabPage() {
             </datalist>
           </div>
         </div>
+      </section>
+
+      <section className="card" style={{ marginBottom: "var(--space-8)" }}>
+        <h2>Test connection</h2>
+        <p className="page-kicker">
+          A raw, LangChain-independent check — a plain HTTPS GET to OpenRouter's <code>/key</code> endpoint with
+          just your API key. No model, no chat call, no cost. Run this first: if it fails, the problem is
+          network/auth/proxy reachability itself, not the AI task pipeline below.
+        </p>
+        <div className="toolbar">
+          <button type="button" className="primary" disabled={healthRunning} onClick={testConnection}>
+            {healthRunning ? "Checking…" : "Test connection"}
+          </button>
+        </div>
+        {healthErr ? <p className="err">{healthErr}</p> : null}
+        {healthResult ? (
+          <div className="kpis kpis6" style={{ marginTop: "var(--space-5)" }}>
+            <div className="kpi">
+              <span>Reachable</span>
+              <strong className={healthResult.reachable ? "up" : "down"}>{healthResult.reachable ? "YES" : "NO"}</strong>
+            </div>
+            <div className="kpi">
+              <span>Auth valid</span>
+              <strong className={healthResult.authValid ? "up" : "down"}>{healthResult.authValid ? "YES" : "NO"}</strong>
+            </div>
+            <div className="kpi">
+              <span>Credits remaining</span>
+              <strong>{healthResult.creditsRemaining != null ? fmtMoney(healthResult.creditsRemaining) : "—"}</strong>
+            </div>
+            <div className="kpi">
+              <span>Latency</span>
+              <strong>{healthResult.latencyS != null ? `${healthResult.latencyS.toFixed(2)}s` : "—"}</strong>
+            </div>
+            <div className="kpi">
+              <span>Key used</span>
+              <strong>{healthResult.keyUsed || "none"}</strong>
+            </div>
+            <div className="kpi">
+              <span>Proxy used</span>
+              <strong>{healthResult.proxyUsed || "none"}</strong>
+            </div>
+          </div>
+        ) : null}
+        {healthResult && !healthResult.authValid && healthResult.errorDetail ? (
+          <p className="err" style={{ marginTop: "var(--space-5)" }}>
+            <strong>{healthResult.errorDetail.category}</strong> — {healthResult.errorDetail.explanation}
+          </p>
+        ) : null}
       </section>
 
       <section className="card" style={{ marginBottom: "var(--space-8)" }}>
