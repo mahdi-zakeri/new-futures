@@ -52,6 +52,7 @@ const GROUPS: { label: string; items: [string, string][] }[] = [
       ["/analytics", "Analytics"],
       ["/watchlists", "Watchlists"],
       ["/ai", "AI"],
+      ["/ai/test", "AI Test Lab"],
       ["/online", "Online"],
       ["/settings", "Settings"],
       ["/system", "Stats"],

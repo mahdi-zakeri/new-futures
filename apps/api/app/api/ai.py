@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-from typing import Any
+import json
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.ai.news.pipeline import news_as_of
+from app.ai.provider import OpenRouterProvider
+from app.ai.prompts import system_prompt
 from app.ai.runtime import get_runtime
+from app.ai.tasks import TASKS
+from app.ai.test_lab import DEFAULT_PAYLOADS, RAW_MODE_SYSTEM_PROMPT, RawTextOut, classify_error, record_test_usage
+from app.config import get_settings
+from app.ourbit.rest import mask_key
+from app.rate_limit import limiter
 from app.security.deps import require_user
 from app.storage.memory import STORE
 
@@ -237,3 +245,92 @@ async def feedback(body: FeedbackIn, _: str = Depends(require_user)):
     STORE.ai_feedback.append(row)
     del STORE.ai_feedback[:-200]
     return {"ok": True, "item": row}
+
+
+# ---- Diagnostic "AI test lab" — deliberately separate from the production pipeline above.
+# Never gated by ai_enabled/get_runtime().enabled; never touches Budget/CircuitBreaker; every
+# call builds a throwaway OpenRouterProvider from exactly what the caller submits. See
+# app/ai/test_lab.py's module docstring for the full rationale. ----
+
+
+class AiTestRunIn(BaseModel):
+    apiKey: str | None = Field(default=None, description="Falls back to the configured key if blank.")
+    baseUrl: str | None = Field(default=None, description="Falls back to the configured base URL if blank.")
+    proxy: str | None = Field(default=None, description="Falls back to the configured proxy if blank.")
+    model: str = Field(min_length=1, max_length=200)
+    mode: Literal["raw", "task"] = "raw"
+    prompt: str | None = Field(default=None, max_length=8000)
+    task: str | None = None
+    payload: dict[str, Any] | None = None
+
+
+@router.get("/test/tasks")
+async def ai_test_tasks(_: str = Depends(require_user)):
+    """Single source of truth for the test lab's task catalog — reads directly from
+    app/ai/tasks.py's TASKS dict, never a separately hardcoded list."""
+    settings = get_settings()
+    items = [
+        {
+            "id": task_id,
+            "tier": spec.tier,
+            "schemaFields": spec.schema.model_json_schema().get("properties", {}),
+            "defaultPayload": DEFAULT_PAYLOADS.get(task_id, {}),
+        }
+        for task_id, spec in TASKS.items()
+    ]
+    return {
+        "items": items,
+        "defaults": {
+            "baseUrl": settings.openrouter_base_url,
+            "proxy": settings.openrouter_proxy,
+            "apiKeyConfigured": bool(settings.openrouter_api_key),
+        },
+    }
+
+
+@router.post("/test/run")
+@limiter.limit("10/minute")
+async def ai_test_run(request: Request, body: AiTestRunIn, _: str = Depends(require_user)):
+    """Real, billed OpenRouter call using exactly the api key/base url/proxy/model submitted
+    here — never the cached get_settings()/get_runtime() singleton (only used as the fallback
+    default for a field the caller left blank). Not gated by settings.ai_enabled."""
+    settings = get_settings()
+    effective_key = body.apiKey or settings.openrouter_api_key
+    effective_base_url = body.baseUrl or settings.openrouter_base_url
+    effective_proxy = body.proxy or settings.openrouter_proxy
+
+    if body.mode == "task":
+        if not body.task or body.task not in TASKS:
+            raise HTTPException(400, f"task must be one of {sorted(TASKS.keys())}")
+        spec = TASKS[body.task]
+        messages = [
+            {"role": "system", "content": system_prompt(spec.prompt_id, spec.prompt_version)},
+            {"role": "user", "content": json.dumps(body.payload or {}, default=str)[:12_000]},
+        ]
+        schema = spec.schema
+        timeout_s = spec.timeout_s
+        max_tokens = spec.max_tokens
+        task_label = body.task
+    else:
+        if not body.prompt:
+            raise HTTPException(400, "prompt is required in raw mode")
+        messages = [
+            {"role": "system", "content": RAW_MODE_SYSTEM_PROMPT},
+            {"role": "user", "content": body.prompt},
+        ]
+        schema = RawTextOut
+        timeout_s = 30.0
+        max_tokens = 500
+        task_label = "RAW"
+
+    provider = OpenRouterProvider(api_key=effective_key, base_url=effective_base_url, proxy=effective_proxy)
+    result = await provider.chat(messages=messages, model=body.model, schema=schema, timeout=timeout_s, max_tokens=max_tokens)
+    record_test_usage(task_label, body.model, result)
+
+    return {
+        **result.model_dump(),
+        "errorDetail": classify_error(result.error) if not result.ok else None,
+        "keyUsed": mask_key(effective_key) if effective_key else None,
+        "baseUrlUsed": effective_base_url,
+        "proxyUsed": effective_proxy or None,
+    }

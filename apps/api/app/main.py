@@ -7,10 +7,8 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocke
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response as RawResponse
 from pydantic import BaseModel, Field
-from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
-from slowapi.util import get_remote_address
 
 from app.api.v1 import router as v1_router
 from app.api.ai import router as ai_router
@@ -22,6 +20,7 @@ from app.config import Settings, get_settings
 from app.online.exceptions import OnlineDeniedError
 from app.online.scope import online_scope
 from app.ourbit.rest import OurbitClient, OurbitDeniedError, OurbitHttpError, mask_key
+from app.rate_limit import limiter
 from app.security.auth import COOKIE, create_token, read_token
 from app.security.deps import get_client, require_user
 from app.storage.memory import STORE
@@ -29,7 +28,6 @@ from app.storage.persist import Persistence
 from app.workers.ingest import IngestWorker
 
 log = logging.getLogger("ourbit.api")
-limiter = Limiter(key_func=get_remote_address, default_limits=["120/minute"])
 
 
 class LoginIn(BaseModel):
