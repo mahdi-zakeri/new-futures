@@ -281,6 +281,7 @@ async def activity_rolling(
     Fetches whichever native source intervals aren't already cached — same on-demand pattern
     as GET /markets/{symbol}/candles, since this API process doesn't share the worker's
     in-memory STORE.klines and can't assume klines are already resident."""
+    from app.config import get_settings
     from app.trading.activity.rolling import rolling_activity
 
     persist = getattr(request.app.state, "persist", None)
@@ -301,7 +302,79 @@ async def activity_rolling(
     raw = STORE.klines.get(sym) or {}
     if not raw:
         raise HTTPException(404, f"no candles on the API store for {sym}")
-    return rolling_activity(sym, raw, int(time.time() * 1000))
+    settings = get_settings()
+    return rolling_activity(
+        sym,
+        raw,
+        int(time.time() * 1000),
+        doji_body_pct=settings.candle_shape_doji_body_pct,
+        hammer_max_body_pct=settings.candle_shape_hammer_max_body_pct,
+        hammer_min_shadow_to_body=settings.candle_shape_hammer_min_shadow_to_body,
+        hammer_max_opposite_shadow_pct=settings.candle_shape_hammer_max_opposite_shadow_pct,
+        trend_lookback_bars=settings.candle_shape_trend_lookback_bars,
+        trend_min_change_pct=settings.candle_shape_trend_min_change_pct,
+    )
+
+
+# ---- Candle drill-down explorer (standalone page, on-demand single-symbol). Candle DATA for
+# every level comes from the existing GET /markets/{symbol}/candles (app/api/v1.py) — these two
+# routes are purely additive: one exposes the config-driven interval chain, the other annotates
+# an already-fetched bar array with shape (reusing app/trading/candle_shape.py, the same
+# classifier rolling.py uses — never a second definition). Neither fetches candles itself. ----
+
+
+@router.get("/candle-drill/config")
+async def candle_drill_config(_: str = Depends(require_user)):
+    from app.config import get_settings
+
+    settings = get_settings()
+    return {"chain": settings.candle_drill_chain_list}
+
+
+class CandleBarIn(BaseModel):
+    t: float
+    o: float
+    h: float
+    low: float = Field(alias="l")
+    c: float
+
+    model_config = {"populate_by_name": True}
+
+
+class CandleShapesIn(BaseModel):
+    bars: list[CandleBarIn] = Field(max_length=2000)
+    trendLookbackBars: int | None = None
+
+
+@router.post("/candle-shapes")
+async def candle_shapes(body: CandleShapesIn, _: str = Depends(require_user)):
+    """Pure annotation over caller-supplied bars — no upstream fetch, no STORE access. `bars`
+    should be exactly the array already shown for one drill level (trend context is computed
+    relative to THIS array only, same self-contained convention as rolling.py's own window)."""
+    from app.config import get_settings
+    from app.trading.candle_shape import annotate_candle
+
+    settings = get_settings()
+    lookback = body.trendLookbackBars if body.trendLookbackBars is not None else settings.candle_shape_trend_lookback_bars
+    closes = [b.c for b in body.bars]
+    items = [
+        annotate_candle(
+            b.o,
+            b.h,
+            b.low,
+            b.c,
+            closes,
+            i,
+            doji_body_pct=settings.candle_shape_doji_body_pct,
+            hammer_max_body_pct=settings.candle_shape_hammer_max_body_pct,
+            hammer_min_shadow_to_body=settings.candle_shape_hammer_min_shadow_to_body,
+            hammer_max_opposite_shadow_pct=settings.candle_shape_hammer_max_opposite_shadow_pct,
+            trend_lookback_bars=lookback,
+            trend_min_change_pct=settings.candle_shape_trend_min_change_pct,
+        )
+        for i, b in enumerate(body.bars)
+    ]
+    return {"items": items}
 
 
 @router.get("/funnel")

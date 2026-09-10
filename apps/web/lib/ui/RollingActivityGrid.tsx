@@ -3,11 +3,27 @@
 import { useEffect, useMemo, useState } from "react";
 import { chartTheme, withAlpha } from "@/lib/chartTheme";
 
+export type CandleDirection = "BULLISH" | "BEARISH" | "FLAT";
+export type CandleShape = "HAMMER_SHAPE" | "INVERTED_HAMMER_SHAPE" | "DOJI" | "NORMAL";
+export type CandleTrendContext = "TREND_UP" | "TREND_DOWN" | "RANGE" | "UNKNOWN";
+export type CandleLabel = "HAMMER" | "HANGING_MAN" | "INVERTED_HAMMER" | "SHOOTING_STAR" | null;
+
 export type RollingPoint = {
   changeRate: number | null;
   anomalyRatio: number | null;
   volumeAnomalyRatio: number | null;
   streak: number;
+  direction: CandleDirection;
+  bodyPct: number;
+  upperShadowPct: number;
+  lowerShadowPct: number;
+  upperToBody: number | null;
+  lowerToBody: number | null;
+  totalShadowToBody: number | null;
+  isDoji: boolean;
+  shape: CandleShape;
+  trendContext: CandleTrendContext;
+  label: CandleLabel;
 };
 
 export type RollingTimeframe = {
@@ -23,6 +39,12 @@ export type RollingResponse = {
 };
 
 type Mode = "price" | "volume";
+
+/** A candle's shape "matched" something worth flagging — anything but a plain NORMAL body.
+ * DOJI included: it's a real, distinct shape finding, not noise. */
+function shapeMatched(p: RollingPoint): boolean {
+  return p.shape !== "NORMAL";
+}
 
 const ROLLING_TF_ORDER = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "3h", "4h", "6h", "8h", "12h", "1d"];
 const MINI_W = 220;
@@ -213,16 +235,166 @@ function RollingModal({
   );
 }
 
+const SHAPE_MARKER_COLOR: Record<string, string> = {
+  DOJI: "#c9a227",
+  HAMMER_SHAPE: "#4c9f70",
+  INVERTED_HAMMER_SHAPE: "#c96b4c",
+};
+
+/** Candle-shape series — a separate rendering path from RollingBars/MiniChart/RollingModal
+ * above (never reused for "shape" mode) so price/volume stay byte-identical. Each candle is a
+ * bar sized by bodyPct, colored by direction; a matched shape (isDoji or a hammer/inverted-
+ * hammer shape) gets a marker above it. */
+function ShapeBars({
+  tfData,
+  width,
+  height,
+  pad,
+  interactive,
+}: {
+  tfData: RollingTimeframe;
+  width: number;
+  height: number;
+  pad: number;
+  interactive?: boolean;
+}) {
+  const t = chartTheme();
+  const [hover, setHover] = useState<number | null>(null);
+  if (!tfData || tfData.sampleSize === 0) return null;
+
+  const pts = tfData.points;
+  const n = pts.length;
+  const x = (i: number) => pad + (i / Math.max(1, n - 1)) * (width - 2 * pad);
+  const baseY = height - pad;
+  const barH = (bodyPct: number) => Math.max(1, bodyPct * (height - 2 * pad - 10));
+  const barW = Math.max(1, (width - 2 * pad) / n - 1);
+  const hi = interactive && hover != null ? Math.max(0, Math.min(n - 1, hover)) : null;
+  const hp = hi != null ? pts[hi] : null;
+
+  return (
+    <div className={interactive ? "eq-wrap" : undefined}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        width="100%"
+        height={height}
+        role="img"
+        aria-label="rolling shape series"
+        onMouseMove={
+          interactive
+            ? (e) => {
+                const box = e.currentTarget.getBoundingClientRect();
+                const relX = ((e.clientX - box.left) / box.width) * width;
+                const idx = Math.round(((relX - pad) / Math.max(1, width - 2 * pad)) * (n - 1));
+                setHover(idx);
+              }
+            : undefined
+        }
+        onMouseLeave={interactive ? () => setHover(null) : undefined}
+      >
+        <line x1={pad} x2={width - pad} y1={baseY} y2={baseY} stroke={t.line} strokeWidth={1} />
+        {pts.map((p, i) => {
+          const color = p.direction === "BULLISH" ? t.up : p.direction === "BEARISH" ? t.down : t.muted;
+          const h = barH(p.bodyPct);
+          const dimmed = hi != null && hi !== i;
+          const matched = shapeMatched(p);
+          return (
+            <g key={i} opacity={dimmed ? 0.35 : 1}>
+              <rect x={x(i) - barW / 2} y={baseY - h} width={barW} height={h} fill={color} />
+              {matched ? (
+                <circle cx={x(i)} cy={baseY - h - 6} r={3} fill={SHAPE_MARKER_COLOR[p.shape] || t.accent} />
+              ) : null}
+            </g>
+          );
+        })}
+        {hi != null ? <line x1={x(hi)} x2={x(hi)} y1={pad} y2={height - pad} stroke={t.line} /> : null}
+      </svg>
+      {interactive && hp ? (
+        <div className="eq-tip" style={{ left: pad, top: 4 }}>
+          #{hi} · {hp.direction} · body {(hp.bodyPct * 100).toFixed(1)}%
+          {hp.isDoji
+            ? " · DOJI (ratio undefined)"
+            : ` · shadow:body ${hp.totalShadowToBody != null ? hp.totalShadowToBody.toFixed(2) : "—"}×`}
+          {" · shape "}
+          {hp.shape}
+          {" · trend "}
+          {hp.trendContext}
+          {hp.label ? ` · ${hp.label}` : ""}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ShapeMiniChart({ tf, tfData, onOpen }: { tf: string; tfData: RollingTimeframe; onOpen: (tf: string) => void }) {
+  const t = chartTheme();
+  if (!tfData || tfData.sampleSize === 0) {
+    return (
+      <div className="card" style={{ padding: "var(--space-6)" }}>
+        <div style={{ fontSize: 11, color: t.muted, marginBottom: "var(--space-3)" }}>{tf}</div>
+        <div style={{ fontSize: 10, color: t.muted }}>no data</div>
+      </div>
+    );
+  }
+  const matches = tfData.points.filter(shapeMatched).length;
+  return (
+    <div
+      className="card rolling-card"
+      style={{ padding: "var(--space-6)" }}
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpen(tf)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") onOpen(tf);
+      }}
+      title="Click to expand"
+    >
+      <div style={{ fontSize: 11, color: t.muted, marginBottom: "var(--space-3)" }}>
+        {tf} · n={tfData.sampleSize} · {matches} match{matches === 1 ? "" : "es"}
+      </div>
+      <ShapeBars tfData={tfData} width={MINI_W} height={MINI_H} pad={MINI_PAD} />
+    </div>
+  );
+}
+
+function ShapeModal({ tf, tfData, onClose }: { tf: string; tfData: RollingTimeframe; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  if (!tfData) return null;
+  const matches = tfData.points.filter(shapeMatched).length;
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="toolbar" style={{ justifyContent: "space-between", marginBottom: "var(--space-6)" }}>
+          <h4 style={{ margin: 0 }}>
+            {tf} · Candle shape · n={tfData.sampleSize} · {matches} match{matches === 1 ? "" : "es"}
+          </h4>
+          <button type="button" onClick={onClose}>
+            Close ✕
+          </button>
+        </div>
+        <ShapeBars tfData={tfData} width={EXPANDED_W} height={EXPANDED_H} pad={EXPANDED_PAD} interactive />
+      </div>
+    </div>
+  );
+}
+
 /** Small-multiples: one compact chart per timeframe, own x-axis each — never a shared axis
  * across wildly different point densities (rejected in design discussion as unreadable).
  * Click any card to open the same series larger, with per-bar hover detail. */
 export function RollingActivityGrid({ data }: { data: RollingResponse | null }) {
   const tfs = useMemo(() => ROLLING_TF_ORDER.filter((tf) => data?.timeframes?.[tf] !== undefined), [data]);
   const [expanded, setExpanded] = useState<{ tf: string; mode: Mode } | null>(null);
+  const [expandedShape, setExpandedShape] = useState<string | null>(null);
   if (!data || tfs.length === 0) {
     return <p style={{ color: "var(--muted)" }}>No rolling series yet.</p>;
   }
   const expandedData = expanded ? data.timeframes[expanded.tf] : null;
+  const expandedShapeData = expandedShape ? data.timeframes[expandedShape] : null;
   return (
     <div>
       <h4 style={{ margin: "0 0 var(--space-5) 0" }}>Rolling price change-rate (last {data.window} candles)</h4>
@@ -237,8 +409,19 @@ export function RollingActivityGrid({ data }: { data: RollingResponse | null }) 
           <MiniChart key={`v-${tf}`} tf={tf} tfData={data.timeframes[tf]} mode="volume" onOpen={(t, m) => setExpanded({ tf: t, mode: m })} />
         ))}
       </div>
+      <h4 style={{ margin: "var(--space-16) 0 var(--space-5) 0" }}>
+        Candle shape (direction, shadow:body, doji/hammer-shape — descriptive only, not a signal)
+      </h4>
+      <div className="rolling-grid">
+        {tfs.map((tf) => (
+          <ShapeMiniChart key={`s-${tf}`} tf={tf} tfData={data.timeframes[tf]} onOpen={(t) => setExpandedShape(t)} />
+        ))}
+      </div>
       {expanded && expandedData ? (
         <RollingModal tf={expanded.tf} mode={expanded.mode} tfData={expandedData} onClose={() => setExpanded(null)} />
+      ) : null}
+      {expandedShape && expandedShapeData ? (
+        <ShapeModal tf={expandedShape} tfData={expandedShapeData} onClose={() => setExpandedShape(null)} />
       ) : null}
     </div>
   );

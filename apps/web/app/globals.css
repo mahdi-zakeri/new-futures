@@ -426,6 +426,44 @@ th.num { text-align: right; }
 .eq-legend { display: flex; gap: var(--space-7); font-size: 12px; color: var(--muted); margin-top: var(--space-4); }
 .eq-legend i { display: inline-block; width: var(--space-7); height: 2px; vertical-align: middle; margin-right: var(--space-3); }
 
+/* Candle drill-down explorer (app/candle-drill) */
+.lab { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: var(--space-6); }
+.drill-crumbs { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-7); font-size: var(--font-body); }
+.drill-sep { color: var(--muted); margin: 0 var(--space-3); }
+.drill-crumb { background: none; border: none; padding: var(--space-2) var(--space-4); color: var(--muted); cursor: pointer; font-size: inherit; border-radius: var(--radius-sm); }
+.drill-crumb:hover { color: var(--text); background: var(--bg-hover); }
+.drill-crumb.on { color: var(--text); font-weight: var(--weight-heading); }
+.drill-panes { display: grid; grid-template-columns: 20% 1fr; gap: var(--space-8); align-items: start; }
+.drill-parent { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.drill-parent .badges { display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: center; margin-top: var(--space-6); }
+.drill-parent .qa { width: 100%; text-align: left; }
+.drill-det { min-height: 18px; margin-top: var(--space-5); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.drill-proof { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-5); margin-top: var(--space-7); }
+.drill-proof-row { display: flex; align-items: center; gap: var(--space-4); font-size: 12px; color: var(--muted); }
+.drill-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.drill-dot.ok { background: var(--primary); }
+.drill-dot.bad { background: var(--secondary); }
+
+@keyframes drillRiseIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes drillPopIn {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes drillLineIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.drill-anim-c { animation: drillRiseIn 260ms ease both; }
+.drill-anim-p { animation: drillPopIn 220ms ease both; }
+.drill-refl { animation: drillLineIn 400ms ease 120ms both; }
+
+@media (max-width: 768px) {
+  .drill-panes { grid-template-columns: 1fr; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 50ms !important;

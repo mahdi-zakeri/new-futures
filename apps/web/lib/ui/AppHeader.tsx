@@ -12,6 +12,7 @@ const GROUPS: { label: string; items: [string, string][] }[] = [
       ["/markets", "Markets"],
       ["/scanner", "Scanner"],
       ["/chart", "Chart"],
+      ["/candle-drill", "Candle Drill"],
     ],
   },
   {

@@ -142,6 +142,41 @@ class Settings(BaseSettings):
     compression_below_avg_factor: float = 0.75
     compression_trend_down_factor: float = 0.80
 
+    # Per-candle shape annotation on the rolling activity view (activity/rolling.py). Reuses
+    # features.py::wick_pcts() verbatim for body/upper/lower — this only adds thresholds on top
+    # of it. Descriptive/filterable dimension only, same framing as key_ma_test above — not a
+    # strategy/funnel gate, no validated predictive evidence. Shape (HAMMER_SHAPE/
+    # INVERTED_HAMMER_SHAPE) is geometry only: a hammer and a hanging man are the same shape and
+    # differ only by preceding trend, so trend context is reported separately (see
+    # candle_shape_trend_* below) rather than baked into the shape label itself.
+    candle_shape_doji_body_pct: float = 0.05
+    candle_shape_hammer_max_body_pct: float = 0.30
+    candle_shape_hammer_min_shadow_to_body: float = 2.0
+    candle_shape_hammer_max_opposite_shadow_pct: float = 0.10
+    # Local trend-context measure for the combined hammer/hanging-man (or inverted-hammer/
+    # shooting-star) label — NOT regime.py::ema_trend() (that needs a full features `values`
+    # dict with EMA9/21/50+slope; computing it per candle across a 100-candle window x 13
+    # timeframes on every request would be O(window) EMA recomputation per point, too expensive
+    # for this Tier B on-demand path). Definition: compare the close immediately preceding the
+    # candle to the close `candle_shape_trend_lookback_bars` further back; TREND_UP/DOWN if the
+    # % change exceeds `candle_shape_trend_min_change_pct`, else RANGE. UNKNOWN when fewer than
+    # `candle_shape_trend_lookback_bars` preceding candles exist in the window.
+    candle_shape_trend_lookback_bars: int = 5
+    candle_shape_trend_min_change_pct: float = 0.001
+
+    # Candle drill-down explorer (standalone page, on-demand single-symbol — never precomputed,
+    # never called from the ingest cycle). Ordered parent-to-child chain of raw Ourbit interval
+    # names (sent directly as the `interval` query param to the existing GET
+    # /markets/{symbol}/candles — that route's own interval_map.get(interval, interval) fallback
+    # already passes a raw name like "Week1" straight through to kline_allowlist when it isn't a
+    # short-name key, so no dashboard_kline_map entry was needed for this). Each parent's actual
+    # child count is computed live from real fetched timestamps (child.t in
+    # [parent.t, parent.t + parent_duration_seconds)) — never assumed from a hardcoded ratio.
+    # Week1(7d)/Day1(1d)/Hour4/Min60/Min15/Min5/Min1 all divide their parent evenly in seconds;
+    # Min30/Hour8 are deliberately skipped (they don't divide Hour4/Day1 evenly under this chain).
+    # Config-driven so the chain can change (e.g. inserting a level) without a frontend rebuild.
+    candle_drill_chain: str = "Week1,Day1,Hour4,Min60,Min15,Min5,Min1"
+
     # Online data policy — master switch. Feature enabled ≠ online allowed.
     online_data_enabled: bool = True
     online_data_mode: str = "full"  # offline | cached | selective | full
@@ -209,6 +244,10 @@ class Settings(BaseSettings):
     @property
     def news_rss_list(self) -> list[str]:
         return [x.strip() for x in self.news_rss_urls.split(",") if x.strip()]
+
+    @property
+    def candle_drill_chain_list(self) -> list[str]:
+        return [x.strip() for x in self.candle_drill_chain.split(",") if x.strip()]
 
     @property
     def ai_ready(self) -> bool:

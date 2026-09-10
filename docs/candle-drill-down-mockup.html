@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Candle drill down — concept mockup</title>
+<style>
+:root{
+  --bg:#f7f7f5;--s1:#ffffff;--s2:#f1f0ec;--tx:#111110;--tx2:#56554f;--tx3:#8b8a83;
+  --bd:rgba(0,0,0,.10);--bds:rgba(0,0,0,.22);
+  --up:#1D9E75;--dn:#D85A30;--upb:#E1F5EE;--dnb:#FAECE7;--upt:#04342C;--dnt:#4A1B0C;
+  --acc:#E6F1FB;--acct:#0C447C;--ok:#639922;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#141413;--s1:#1e1e1c;--s2:#262623;--tx:#f0efec;--tx2:#b9b8b0;--tx3:#8b8a83;
+    --bd:rgba(255,255,255,.12);--bds:rgba(255,255,255,.26);
+    --up:#5DCAA5;--dn:#F0997B;--upb:#0F6E56;--dnb:#993C1D;--upt:#E1F5EE;--dnt:#FAECE7;
+    --acc:#0C447C;--acct:#B5D4F4;--ok:#97C459;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding:28px 20px 48px}
+.wrap{max-width:760px;margin:0 auto}
+h1{font-size:19px;font-weight:500;margin:0 0 4px}
+.sub{font-size:12px;color:var(--tx3);margin:0 0 22px}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.sym{font-size:15px;font-weight:500;display:flex;align-items:center;gap:8px}
+.live{font-size:11px;color:var(--tx3);border:1px solid var(--bd);border-radius:8px;padding:2px 7px;font-weight:400}
+.crumbs{display:flex;align-items:center;gap:4px;font-size:12px}
+.cr{padding:4px 10px;border-radius:8px;border:1px solid var(--bd);background:transparent;cursor:pointer;color:var(--tx2);font:inherit;font-size:12px;animation:crIn .3s ease-out}
+.cr:hover{border-color:var(--bds)}
+.cr.on{border-color:var(--bds);color:var(--tx);background:var(--s2)}
+.sep{color:var(--tx3)}
+.panes{display:grid;grid-template-columns:158px minmax(0,1fr);gap:12px;align-items:start}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:12px;padding:12px}
+.lab{font-size:11px;color:var(--tx3);margin-bottom:8px}
+.badges{display:flex;gap:5px;flex-wrap:wrap;margin-top:10px}
+.b{font-size:11px;padding:3px 8px;border-radius:8px}
+.rows{margin-top:10px;font-size:11px;color:var(--tx2)}
+.r{display:flex;justify-content:space-between;padding:2.5px 0;font-variant-numeric:tabular-nums}
+.r b{font-weight:500;color:var(--tx)}
+.proof{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-top:12px}
+.p{background:var(--s1);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;font-size:11px;color:var(--tx2);display:flex;align-items:center;gap:7px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.hint{font-size:11px;color:var(--tx3);margin-top:12px;text-align:center}
+.det{font-size:11px;color:var(--tx2);margin-top:8px;min-height:16px;font-variant-numeric:tabular-nums}
+.ck{cursor:pointer}
+.ck:hover .hit{opacity:.08}
+svg{display:block;max-width:100%}
+@keyframes riseIn{from{opacity:0;transform:translateY(14px) scaleY(.55)}to{opacity:1;transform:none}}
+@keyframes popIn{from{opacity:0;transform:scale(.86)}to{opacity:1;transform:none}}
+@keyframes crIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+@keyframes lineIn{from{stroke-dashoffset:560}to{stroke-dashoffset:0}}
+.anim-c{animation:riseIn .42s cubic-bezier(.22,1,.36,1) backwards;transform-box:fill-box;transform-origin:center bottom}
+.anim-p{animation:popIn .38s cubic-bezier(.22,1,.36,1) backwards;transform-box:fill-box;transform-origin:center}
+.refl{stroke-dasharray:4 4;animation:lineIn .55s ease-out backwards}
+.note{margin-top:26px;padding-top:16px;border-top:1px solid var(--bd);font-size:11.5px;color:var(--tx3);line-height:1.7}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Candle drill down — concept mockup</h1>
+  <p class="sub">Real BTC_USDT data pulled from the Ourbit public API. Click any candle to decompose it into the timeframe below.</p>
+
+  <div class="head">
+    <div class="sym">BTC_USDT <span class="live">real data · 4 levels</span></div>
+    <div class="crumbs" id="crumbs"></div>
+  </div>
+  <div id="stage"></div>
+  <div class="hint" id="hint"></div>
+
+  <div class="note">
+    Data window is deliberately small in this mockup: only the last 4 weeks have daily candles loaded, and only the last ~3 days have 4-hour candles. In the real feature each level would be fetched on demand, the same way this mockup's data was fetched.
+  </div>
+</div>
+
+<script>
+(function(){
+const W=[[1782086400,63287.1,65596.6,58084.9,59550.2,4.52e10],[1782691200,59550.2,63985,57770,63617.1,4.01e10],[1783296000,63617.1,64678.1,61300,63750,3.35e10],[1783900800,63750,65567.1,61806,64694.7,3.18e10],[1784505600,64694.7,66921,63682.5,65372.2,2.83e10],[1785110400,65372.2,65717.7,62242.6,63548,2.99e10],[1785715200,63548,65455,62268.3,64870.9,2.43e10],[1786320000,64870.9,65372.2,62497.5,62875.9,2.13e10],[1786924800,62875.9,79527.7,62724.7,77719.1,5.84e10],[1787529600,77719.1,81437.4,76660.6,77639.5,4.65e10],[1788134400,77639.5,82259.2,76195.9,80301.1,3.97e10],[1788739200,80301.1,80408.6,76688,76746,1.85e10]];
+const D=[[1786924800,62875.9,64585.1,62724.7,64504.2,4.59e9],[1787011200,64504.2,65029.3,63996.3,64694,3.26e9],[1787097600,64694,70300.2,64131.4,69310.1,1.14e10],[1787184000,69310.1,73386.2,68895.6,72998.7,1.08e10],[1787270400,72998.7,79527.7,72993.8,78309,1.80e10],[1787356800,78309,78813.9,76519.2,77084.4,5.19e9],[1787443200,77084.4,78029.5,75591.8,77719.1,5.24e9],[1787529600,77719.1,79974.3,76660.6,78953,9.49e9],[1787616000,78953,81260,77811.5,78505.4,9.92e9],[1787702400,78505.4,79200,77606.3,78989.3,5.49e9],[1787788800,78989.3,80831.3,78526.2,80208.9,6.88e9],[1787875200,80208.9,81437.4,76855.1,77805.9,9.14e9],[1787961600,77805.9,78308.2,77353,78200.6,1.96e9],[1788048000,78200.6,79378.5,77000.9,77639.5,3.66e9],[1788134400,77639.5,79223.2,77353.6,78549.5,5.28e9],[1788220800,78549.5,79192.1,76375.1,77400.1,6.13e9],[1788307200,77400.1,77765.2,76195.9,77301.5,5.70e9],[1788393600,77301.5,82259.2,76930.8,81232.6,9.93e9],[1788480000,81232.6,81393.8,78618.1,79616.2,8.12e9],[1788566400,79616.2,80163.8,79407.4,79800.1,1.99e9],[1788652800,79800.1,80500,79189.6,80301.1,2.55e9],[1788739200,80301.1,80408.6,78646,79076,3.91e9],[1788825600,79076,79455.9,77611.2,78425.6,5.30e9],[1788912000,78425.6,79734.9,77722.9,78264,6.26e9],[1788998400,78264,78534.1,76650,76717.2,3.01e9]];
+const H4=[[1788825600,79076,79455.9,78694.4,78880.1,6.23e8],[1788840000,78880.1,78904.3,78150,78442.9,1.05e9],[1788854400,78442.9,78968,78253.2,78400,8.79e8],[1788868800,78400,78871.2,77611.2,78867.4,1.69e9],[1788883200,78867.4,78933.1,78235.7,78409.3,7.00e8],[1788897600,78409.3,78618.6,78360.2,78425.6,3.60e8],[1788912000,78425.6,78898.5,78425.6,78593.7,4.52e8],[1788926400,78593.7,79368,78593.7,79246,9.21e8],[1788940800,79246,79734.9,78695.9,79284.5,1.16e9],[1788955200,79284.5,79646.9,78020.7,78568.4,2.19e9],[1788969600,78568.4,78902.3,78112,78197.2,8.03e8],[1788984000,78197.2,78306.4,77722.9,78264,7.33e8],[1788998400,78264,78518.3,77915.9,78297.5,7.93e8],[1789012800,78297.5,78534.1,77867.6,78071,7.22e8],[1789027200,78071,78194.3,77675.1,77817.4,5.91e8],[1789041600,77817.4,77919.9,76650,76799.2,9.07e8]];
+const H1=[[1788955200,79284.5,79630.3,79242.5,79563.2,2.78e8],[1788958800,79563.2,79646.9,79071.7,79112.7,3.93e8],[1788962400,79112.7,79377.1,78845,78932.2,5.34e8],[1788966000,78932.2,79360.5,78020.7,78568.4,9.89e8],[1788969600,78568.4,78899.6,78427.1,78769.6,2.72e8],[1788973200,78769.6,78902.3,78632,78740.6,1.90e8],[1788976800,78740.6,78760.2,78375.7,78384,1.48e8],[1788980400,78384,78549.5,78112,78197.2,1.92e8],[1788984000,78197.2,78302.7,77929.2,78282,2.12e8],[1788987600,78282,78306.4,77951.2,78105.8,1.07e8],[1788991200,78105.8,78160,77722.9,77885.1,2.80e8],[1788994800,77885.1,78278.4,77881.1,78264,1.35e8],[1788998400,78264,78345.2,78063.5,78137.6,1.90e8],[1789002000,78137.6,78481.1,77915.9,78057.5,2.53e8],[1789005600,78057.5,78340,77951.5,78323.7,1.47e8],[1789009200,78323.7,78518.3,78244.7,78297.5,2.02e8],[1789012800,78297.5,78410.8,78270,78376.3,7.93e7],[1789016400,78376.3,78534.1,78245.8,78500.6,1.65e8],[1789020000,78500.6,78510,78123.7,78388.5,1.92e8],[1789023600,78388.5,78393.1,77867.6,78071,2.86e8],[1789027200,78071,78136.2,77991.3,78072.9,1.14e8],[1789030800,78072.9,78194.3,77893.6,77966.2,1.36e8],[1789034400,77966.2,78017.8,77790.1,77837.1,1.32e8],[1789038000,77837.1,78028.8,77675.1,77817.4,2.10e8],[1789041600,77817.4,77919.9,76650,76873.4,1.01e9]];
+const LV=[{k:'1W',n:'1 week',d:604800,b:W},{k:'1D',n:'1 day',d:86400,b:D},{k:'4H',n:'4 hours',d:14400,b:H4},{k:'1H',n:'1 hour',d:3600,b:H1}];
+let path=[];
+const g=b=>({t:b[0],o:b[1],h:b[2],l:b[3],c:b[4],a:b[5]});
+const kids=(li,bar)=>li+1>=LV.length?[]:LV[li+1].b.filter(x=>x[0]>=bar.t&&x[0]<bar.t+LV[li].d).map(g);
+const fu=a=>a>=1e9?(a/1e9).toFixed(2)+'B':a>=1e6?(a/1e6).toFixed(0)+'M':Math.round(a).toLocaleString();
+const fp=p=>p.toLocaleString(undefined,{maximumFractionDigits:1});
+const dt=(t,k)=>{const d=new Date(t*1000);if(k==='4H'||k==='1H')return d.toUTCString().slice(17,22);return d.toLocaleDateString(undefined,{month:'short',day:'numeric'})};
+function anat(b){const r=b.h-b.l,bd=Math.abs(b.c-b.o),up=b.h-Math.max(b.o,b.c),lo=Math.min(b.o,b.c)-b.l;const sb=bd>1e-9?(up+lo)/bd:null;let s='Normal';if(r>0&&bd/r<0.1)s='Doji';else if(bd>0&&lo>=2*bd&&up<=0.6*bd)s='Hammer shape';else if(bd>0&&up>=2*bd&&lo<=0.6*bd)s='Inverted hammer';return{r,bd,up,lo,sb,s,bull:b.c>=b.o}}
+function drawSet(bars,w,h,pad,parent,anim){
+  const lo=Math.min(...bars.map(x=>x.l),parent?parent.l:1e18),hi=Math.max(...bars.map(x=>x.h),parent?parent.h:-1e18);
+  const sp=hi-lo||1,Y=p=>pad+(hi-p)/sp*(h-pad*2),n=bars.length,slot=w/n,cw=Math.max(5,Math.min(26,slot*0.5));
+  let s='';
+  if(parent){const yh=Y(parent.h),yl=Y(parent.l);
+    s+='<line class="refl" x1="0" y1="'+yh+'" x2="'+w+'" y2="'+yh+'" stroke="var(--tx3)" stroke-width="1" opacity=".6" style="animation-delay:.15s"/>';
+    s+='<line class="refl" x1="0" y1="'+yl+'" x2="'+w+'" y2="'+yl+'" stroke="var(--tx3)" stroke-width="1" opacity=".6" style="animation-delay:.15s"/>';
+    s+='<text x="2" y="'+(yh-4)+'" font-size="9.5" fill="var(--tx3)">parent high</text>';
+    s+='<text x="2" y="'+(yl+11)+'" font-size="9.5" fill="var(--tx3)">parent low</text>';}
+  bars.forEach((b,i)=>{const A=anat(b),cx=slot*i+slot/2,col=A.bull?'var(--up)':'var(--dn)';
+    const yo=Y(b.o),yc=Y(b.c),yt=Math.min(yo,yc),bh=Math.max(1.5,Math.abs(yc-yo));
+    const isHi=parent&&Math.abs(b.h-parent.h)<1e-6,isLo=parent&&Math.abs(b.l-parent.l)<1e-6;
+    s+='<g class="ck '+(anim?'anim-c':'')+'" data-i="'+i+'" style="animation-delay:'+(anim?(i*0.045).toFixed(3):0)+'s">';
+    s+='<rect class="hit" x="'+(cx-slot/2)+'" y="0" width="'+slot+'" height="'+h+'" fill="var(--tx)" opacity="0" rx="4"/>';
+    s+='<line x1="'+cx+'" y1="'+Y(b.h)+'" x2="'+cx+'" y2="'+Y(b.l)+'" stroke="'+col+'" stroke-width="1.4"/>';
+    s+='<rect x="'+(cx-cw/2)+'" y="'+yt+'" width="'+cw+'" height="'+bh+'" fill="'+col+'" rx="1.5"/>';
+    if(isHi)s+='<circle cx="'+cx+'" cy="'+Y(b.h)+'" r="3.4" fill="none" stroke="'+col+'" stroke-width="1.6"/>';
+    if(isLo)s+='<circle cx="'+cx+'" cy="'+Y(b.l)+'" r="3.4" fill="none" stroke="'+col+'" stroke-width="1.6"/>';
+    s+='</g>';});
+  return s}
+function volRow(bars,w,vh){const mx=Math.max(...bars.map(b=>b.a))||1,n=bars.length,slot=w/n,cw=Math.max(5,Math.min(26,slot*0.5));let s='';
+  bars.forEach((b,i)=>{const A=anat(b),cx=slot*i+slot/2,bh=Math.max(1.5,b.a/mx*(vh-14));
+    s+='<rect x="'+(cx-cw/2)+'" y="'+(vh-bh)+'" width="'+cw+'" height="'+bh+'" fill="'+(A.bull?'var(--up)':'var(--dn)')+'" opacity=".38" rx="1.5"/>';});return s}
+function labels(bars,w,k){const n=bars.length,slot=w/n;let s='';
+  bars.forEach((b,i)=>{if(n>14&&i%2)return;s+='<text x="'+(slot*i+slot/2)+'" y="10" font-size="9.5" text-anchor="middle" fill="var(--tx3)">'+dt(b.t,k)+'</text>';});return s}
+function parentCard(b,lk){const A=anat(b),col=A.bull?'var(--up)':'var(--dn)',w=110,h=200,pad=14;
+  const sp=A.r||1,Y=p=>pad+(b.h-p)/sp*(h-pad*2);
+  const yo=Y(b.o),yc=Y(b.c),yt=Math.min(yo,yc),bh=Math.max(2,Math.abs(yc-yo)),cx=w/2-8,cw=30;
+  let sv='<svg width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'" class="anim-p">';
+  sv+='<line x1="'+cx+'" y1="'+Y(b.h)+'" x2="'+cx+'" y2="'+Y(b.l)+'" stroke="'+col+'" stroke-width="1.6"/>';
+  sv+='<rect x="'+(cx-cw/2)+'" y="'+yt+'" width="'+cw+'" height="'+bh+'" fill="'+col+'" rx="2"/>';
+  sv+='<line x1="'+(cx+cw/2+4)+'" y1="'+Y(b.h)+'" x2="'+(cx+cw/2+4)+'" y2="'+yt+'" stroke="var(--tx3)" stroke-width="1"/>';
+  sv+='<line x1="'+(cx+cw/2+4)+'" y1="'+(yt+bh)+'" x2="'+(cx+cw/2+4)+'" y2="'+Y(b.l)+'" stroke="var(--tx3)" stroke-width="1"/>';
+  sv+='<text x="'+(cx+cw/2+8)+'" y="'+((Y(b.h)+yt)/2+3)+'" font-size="9.5" fill="var(--tx3)">'+(A.r?Math.round(A.up/A.r*100):0)+'%</text>';
+  sv+='<text x="'+(cx+cw/2+8)+'" y="'+((yt+bh+Y(b.l))/2+3)+'" font-size="9.5" fill="var(--tx3)">'+(A.r?Math.round(A.lo/A.r*100):0)+'%</text>';
+  sv+='<text x="'+(cx-cw/2-6)+'" y="'+(yt+bh/2+3)+'" font-size="9.5" text-anchor="end" fill="var(--tx3)">'+(A.r?Math.round(A.bd/A.r*100):0)+'%</text>';
+  sv+='</svg>';
+  return '<div class="card"><div class="lab">'+lk+' candle · '+dt(b.t,lk)+'</div>'+sv+
+    '<div class="badges"><span class="b" style="background:'+(A.bull?'var(--upb)':'var(--dnb)')+';color:'+(A.bull?'var(--upt)':'var(--dnt)')+'">'+(A.bull?'Bullish':'Bearish')+'</span>'+
+    '<span class="b" style="background:var(--acc);color:var(--acct)">'+A.s+'</span></div>'+
+    '<div class="rows"><div class="r"><span>Open</span><b>'+fp(b.o)+'</b></div><div class="r"><span>High</span><b>'+fp(b.h)+'</b></div><div class="r"><span>Low</span><b>'+fp(b.l)+'</b></div><div class="r"><span>Close</span><b>'+fp(b.c)+'</b></div><div class="r"><span>Shadow:body</span><b>'+(A.sb===null?'—':A.sb.toFixed(2)+'×')+'</b></div><div class="r"><span>USDT</span><b>'+fu(b.a)+'</b></div></div></div>'}
+function render(anim){
+  const cr=document.getElementById('crumbs'),st=document.getElementById('stage'),hint=document.getElementById('hint');
+  let ch='';LV.forEach((L,i)=>{if(i>path.length)return;ch+=(i?'<span class="sep">›</span>':'')+'<button class="cr '+(i===path.length?'on':'')+'" data-lv="'+i+'">'+L.k+'</button>';});
+  cr.innerHTML=ch;
+  cr.querySelectorAll('.cr').forEach(b=>b.onclick=()=>{path=path.slice(0,+b.dataset.lv);render(true)});
+  if(!path.length){
+    const bars=W.map(g),w=700,h=210;
+    st.innerHTML='<div class="card"><div class="lab">12 weekly candles · click one to decompose</div><svg width="100%" viewBox="0 0 '+w+' '+(h+40)+'"><g>'+drawSet(bars,w,h,10,null,anim)+'</g><g transform="translate(0,'+(h+4)+')">'+volRow(bars,w,22)+'</g><g transform="translate(0,'+(h+30)+')">'+labels(bars,w,'1W')+'</g></svg><div class="det" id="det"></div></div>';
+    bind(st,bars,0,'1W');hint.textContent='Click any candle to decompose it';return}
+  const li=path.length-1;
+  let cur=LV[0].b.map(g)[path[0]];
+  for(let i=1;i<path.length;i++){cur=kids(i-1,cur)[path[i]]}
+  const kb=kids(li,cur),nk=LV[li+1];
+  if(!kb.length){st.innerHTML=parentCard(cur,LV[li].k)+'<div class="p" style="margin-top:12px"><span class="dot" style="background:var(--tx3)"></span>No finer timeframe loaded below '+LV[li].k+'</div>';hint.textContent='';return}
+  const w=520,h=200;
+  st.innerHTML='<div class="panes"><div>'+parentCard(cur,LV[li].k)+'</div>'+
+    '<div class="card"><div class="lab">'+kb.length+' × '+nk.n+' inside it</div>'+
+    '<svg width="100%" viewBox="0 0 '+w+' '+(h+46)+'"><g>'+drawSet(kb,w,h,10,cur,anim)+'</g><g transform="translate(0,'+(h+2)+')">'+volRow(kb,w,24)+'</g><g transform="translate(0,'+(h+34)+')">'+labels(kb,w,nk.k)+'</g></svg>'+
+    '<div class="det" id="det"></div></div></div>'+
+    '<div class="proof">'+
+    '<div class="p"><span class="dot"></span>Open = first child open</div>'+
+    '<div class="p"><span class="dot"></span>Close = last child close</div>'+
+    '<div class="p"><span class="dot"></span>High from '+dt(kb.reduce((a,b)=>b.h>a.h?b:a).t,nk.k)+'</div>'+
+    '<div class="p"><span class="dot"></span>Low from '+dt(kb.reduce((a,b)=>b.l<a.l?b:a).t,nk.k)+'</div></div>';
+  bind(st,kb,li+1,nk.k);
+  hint.textContent=li+2<LV.length?'Click a child candle to go one level deeper':'Deepest loaded level'}
+function bind(root,bars,lvl,k){
+  const det=root.querySelector('#det');
+  root.querySelectorAll('.ck').forEach(el=>{
+    const b=bars[+el.dataset.i];
+    el.onmouseenter=()=>{const A=anat(b);det.textContent=dt(b.t,k)+' · O '+fp(b.o)+'  H '+fp(b.h)+'  L '+fp(b.l)+'  C '+fp(b.c)+' · shadow:body '+(A.sb===null?'—':A.sb.toFixed(2)+'×')+' · '+fu(b.a)+' USDT';};
+    el.onmouseleave=()=>{det.textContent=''};
+    el.onclick=()=>{if(lvl>=LV.length-1)return;path=path.slice(0,lvl);path.push(+el.dataset.i);render(true)};});}
+render(false);
+})();
+</script>
+</body>
+</html>
